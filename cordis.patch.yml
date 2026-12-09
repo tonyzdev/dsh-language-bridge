@@ -9,9 +9,14 @@
         provider: auto
         translateInput: true
         translateOutput: true
-        # Rules and the user's language are edited on the plugin's page in the GUI. They can
-        # also be seeded here; settings saved in the GUI take precedence.
+        # Rules, the user's language and the translation model are edited on the plugin's
+        # page in the GUI. They can also be seeded here; settings saved in the GUI take
+        # precedence. translationModel is a provider/model pair from the model list, or
+        # null/omitted for automatic DeepSeek Flash. mode is 'auto' (default) or
+        # 'manual' (input uses the composer switch, replies translate on demand).
         # userLanguage: auto
+        # mode: manual
+        # translationModel: { provider: your-provider, model: your-model }
         # rules:
         #   - { match: 'claude', language: en }
         #   - { match: 'qwen', language: zh-CN }

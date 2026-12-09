@@ -4,7 +4,7 @@
 
 # dsh-language-bridge
 
-**Give each model a working language** — you write in your own language, the model answers in its working language, and DeepSeek Flash translates in between.
+**Give each model a working language** — you write in your own language, the model answers in its working language, and DeepSeek Flash or a model you choose translates in between.
 
 <img src="https://img.shields.io/badge/DeepSeek_Harness-community_plugin-4d6bfe?style=flat-square" alt="DeepSeek Harness community plugin">
 <img src="https://img.shields.io/badge/translation-DeepSeek_Flash-4d6bfe?style=flat-square" alt="Translation: DeepSeek Flash">
@@ -18,7 +18,7 @@
 
 <br>
 
-A community plugin for [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness). You type in your own language, DeepSeek Flash translates it into the model's working language before it is sent, and the model's reply is translated back into your language and shown in place. Any language and any model can be configured — for example, you write in Spanish, Claude and Gemini are set to English, and some Chinese model is set to `zh-CN`.
+A community plugin for [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness). You type in your own language, the plugin translates it into the model's working language before it is sent, and the model's reply is translated back into your language and shown in place. DeepSeek Flash translates by default; the settings page can also use any configured text model. Any language and any model can be configured — for example, you write in Spanish, Claude and Gemini are set to English, and some Chinese model is set to `zh-CN`.
 
 <p align="center">
   <img src="docs/demo.gif" width="932" alt="Asking Claude a question in Chinese: the model receives English and answers in English, the UI shows the Chinese translation; “View original” and “View sent text” toggle between them">
@@ -28,6 +28,8 @@ A community plugin for [DeepSeek Harness](https://github.com/deepseek-ai/deepsee
 
 ## Features
 
+- 🧩 **Choose the translator** — DeepSeek Flash by default, or any configured text model from the list; the same model translates input and replies.
+- 🕹️ **Automatic / manual mode** — automatic keeps the old behavior; in manual mode the “Translate input” switch in the composer controls input translation, replies are not translated automatically, and the reply’s Translate button does it on demand.
 - 🧭 **Model → language rules** — an ordered list; model ids are matched by regex (case-insensitive) and the first match wins. Models that match nothing are left untouched.
 - 🌐 **Your language** — any BCP 47 code (`es`, `ja`, `zh-CN`…), or `auto` to follow the interface language.
 - ➡️ **Input translation** — translates what you wrote into the working language before sending. Code blocks, inline code, links and `@paths` are kept as is.
@@ -44,7 +46,7 @@ A community plugin for [DeepSeek Harness](https://github.com/deepseek-ai/deepsee
 
 ## Installation
 
-**Requirements:** DeepSeek Harness (tested with 0.2.1-rc.5 on macOS), with a DeepSeek API key or a signed-in DeepSeek account configured in it; DeepSeek Flash does the translating.
+**Requirements:** DeepSeek Harness (tested with 0.2.1-rc.5 on macOS). The automatic route needs a DeepSeek API key or a signed-in DeepSeek account; you can also select any configured text model on the settings page, which needs no DeepSeek credentials.
 
 **Quickest:** paste this into any DSH chat and let the agent install it:
 
@@ -95,9 +97,13 @@ Open Plugins → Language Bridge. Changes take effect from the next step after s
 
 | Field | Description |
 | --- | --- |
+| **Translation mode** | `Automatic` translates input and replies. `Manual` uses the “Translate input” switch at the left of the composer for input; replies are not translated automatically and use their Translate button. |
 | **Your language** | With `auto`, the browser reports the interface language to the Host, which stores it; an interface language of `zh` is treated as `zh-CN`. |
 | **Model rules** | Rules can be added, removed and moved up or down. Regexes and language codes are validated live in the form; you cannot save while there are errors. |
+| **Translation model** | `Automatic: DeepSeek Flash` uses a DeepSeek API key or account. You can also pick any text model configured in the Host; input and replies are then translated by that model. |
 | **Test a model id** | Enter a model id to see which rule it matches and whether translation would apply. |
+
+In manual mode, a per-session “Translate input” switch sits at the left of the composer. While it is on, every input sent in that session is translated until you turn it off; it is not written to the session log, and a refresh reads its state back from the Host. The reply button sits on the last assistant message of each turn and translates that turn’s text.
 
 **Default rules**
 
@@ -110,15 +116,15 @@ Open Plugins → Language Bridge. Changes take effect from the next step after s
 The GPT rule has boundaries: it matches `gpt-5`, `openai/gpt-4o`, `chatgpt-4o` and `gpt-oss` without accidentally matching ids like `egpt-1` or `mygpt`.
 
 > [!TIP]
-> Settings are stored in `$DSH_HOME/storages/language-bridge.json` (`DSH_HOME` defaults to `~/.dsh`), which takes precedence over `cordis.patch.yml`. You can also set initial values in `cordis.patch.yml` with `rules` and `userLanguage`, and adjust behaviour with `provider` (`auto` / `deepseek-official` / `deepseek-account`), `translateInput` and `translateOutput`.
+> Settings are stored in `$DSH_HOME/storages/language-bridge.json` (`DSH_HOME` defaults to `~/.dsh`), which takes precedence over `cordis.patch.yml`. You can also set initial values in `cordis.patch.yml` with `rules`, `userLanguage`, `translationModel` and `mode` (`auto` / `manual`), and adjust behaviour with `provider` (`auto` / `deepseek-official` / `deepseek-account`), `translateInput` and `translateOutput`.
 
 ## How it works
 
 ```mermaid
 flowchart LR
-    A([Your input]) -- Language detection --> B[DeepSeek Flash<br/>translation]
+    A([Your input]) -- Language detection --> B[DeepSeek Flash / selected<br/>translation]
     B --> C[["Model<br/>working language + system-prompt rule"]]
-    C -- Language detection --> D[DeepSeek Flash<br/>translation]
+    C -- Language detection --> D[DeepSeek Flash / selected<br/>translation]
     D --> E([Reply you see])
     classDef tr fill:#4d6bfe,stroke:#4d6bfe,color:#fff
     classDef model fill:#1f2335,stroke:#4d6bfe,color:#fff
@@ -130,11 +136,12 @@ flowchart LR
 
 | File | Where | Role |
 | --- | :---: | --- |
-| `index.js` | Host | Translates input in `agent/pre-step`; system-prompt section; `/api/language-bridge/*` endpoints (reply translation, reading/writing settings, reporting the interface language; owner only) |
-| `rules.js` | Shared | Rule matching, language-code validation, settings merging, system-prompt text (pure functions) |
+| `index.js` | Host | Translates input in `agent/pre-step`; system-prompt section; `/api/language-bridge/*` endpoints (reply translation, model list, input switch, reading/writing settings, reporting the interface language; owner only) |
+| `rules.js` | Shared | Rule matching, language-code and translation-model validation, settings merging, system-prompt text (pure functions) |
+| `translate.js` | Host | Prompt and cache key for the selected-model route (pure functions) |
 | `detect.js` | Shared | Decides whether a text still needs translating (pure functions) |
 | `protect.js` | Shared | Protects code and links with placeholders, translates in chunks |
-| `client.js` | Browser | In-place replacement and toggling of replies, "View sent text / View original" and the failure warning on user messages, the settings page |
+| `client.js` | Browser | In-place replacement and toggling of replies, the manual Translate button, the composer input switch, a wrapper around user messages with "View sent text / View original" and the failure warning below the bubble, the settings page |
 | `cordis.patch.yml` | Patch | Inserts the translator service entry and this plugin's entry |
 
 <details>
@@ -142,9 +149,11 @@ flowchart LR
 
 <br>
 
-- Translation goes through dsh's bundled `@deepseek-ai/dsh-experimental-translator`, preferring `deepseek-official` (API key) and falling back to `deepseek-account`. Paid results are stored in the session, so reopening it is not charged again.
+- Automatic translation goes through dsh's bundled `@deepseek-ai/dsh-experimental-translator`, preferring `deepseek-official` (API key) and falling back to `deepseek-account`. Paid results are stored in the session, so reopening it is not charged again.
+- A selected translation model is called directly through `ctx.llm`; its translations are cached in Host memory, so a process restart charges again and nothing is written to the session.
 - Originals are stored in the message's `source.languageBridge`; the model never sees them, they are only used for display.
 - Only messages you wrote are translated; system-injected context and sub-agent messages are not.
+- The manual-mode input switch is per-session Host runtime state, not a saved setting; switching back to automatic clears it.
 - If the translation model drops a placeholder, the plugin falls back to translating only the text between placeholders, so code and links are never lost.
 - The settings page uses the `plugins.bundle.config` slot of the plugin detail page rather than the Harness's built-in config form: the latter requires `schemastery`, which a local plugin installed via `link:` cannot resolve.
 
@@ -160,7 +169,7 @@ flowchart LR
 4. **Still undecided** — skip translation only when your language and the target use different scripts (a Japanese user typing `run tests`); translate in every other case.
 
 > [!IMPORTANT]
-> The trade-off is **better to over-translate than to miss a translation**. An extra translation only costs a small DeepSeek Flash fee, and if the translation comes out identical to the original it is not swapped in and no toggle button is shown; a missed translation means the model receives text in the wrong language and nobody notices.
+> The trade-off is **better to over-translate than to miss a translation**. An extra translation only costs a small translation fee, and if the translation comes out identical to the original it is not swapped in and no toggle button is shown; a missed translation means the model receives text in the wrong language and nobody notices.
 
 The price:
 
@@ -188,7 +197,7 @@ Old sessions are unaffected: originals the old plugin stored in `source.claudeZh
 node --test test/*.test.js
 ```
 
-The tests cover rule ordering and matching, language detection (Latin↔Latin; CJK/Cyrillic/Arabic/Devanagari in both directions; mixed-in identifiers), protected fragments, placeholder fallback, as well as reading the legacy field and displaying the failure warning.
+The tests cover rule ordering and matching, language detection (Latin↔Latin; CJK/Cyrillic/Arabic/Devanagari in both directions; mixed-in identifiers), protected fragments, placeholder fallback, automatic/manual modes, the input switch, translation-model validation and the selected-model route, as well as reading the legacy field and displaying the failure warning.
 
 > [!NOTE]
 > After changing `index.js` or `cordis.patch.yml`, restart DeepSeek Harness; if the UI does not change after editing `client.js`, reinstall and refresh the page.
@@ -201,9 +210,11 @@ The tests cover rule ordering and matching, language detection (Latin↔Latin; C
 - How much thinking content you can see depends on the model route and may be only a summary; when it is not visible, there is no way to confirm which language the model thinks in.
 - Only code blocks, inline code, links and `@paths` are protected. Commands and quoted text without backticks get translated too, e.g. the string inside `printf "..."`. Put anything you do not want translated in backticks. A stretch of Chinese inside an English sentence is also translated.
 - Session logs and the model's input contain the translation (the plugin can only rewrite a message before it is written); the original is used for display only.
-- The reply is swapped for its translation only after the turn ends; while it is being generated you see the model's original text.
+- In automatic mode the reply is swapped for its translation only after the turn ends; while it is being generated you see the model's original text.
 - With `auto`, the plugin cannot tell whether the languages match until the browser has reported the interface language; until then it relies on language detection alone.
-- Every uncached segment of text is one paid DeepSeek Flash request.
+- Every uncached segment of text is one paid request: DeepSeek Flash on the automatic route, or the selected model.
+- A selected translation model keeps its translations only in Host memory for the life of the process.
+- The manual-mode input switch is per-session and persistent, not one-shot; switching to automatic clears it.
 - Button and warning text is available in eight languages: Chinese, English, Japanese, Spanish, French, German, Russian and Portuguese; the settings page is Chinese and English only, with English shown for other languages.
 - When enabled together with the official reasoning-translation bundle (推理翻译), each mounts its own translator service and the two may conflict.
-- The plugin takes over rendering of user messages, so it may need adjusting if a Harness upgrade changes the Chat structure.
+- The plugin wraps the shipped user-message renderer instead of rebuilding the bubble; the original/sent toggle and failure warning sit below the bubble. A Harness upgrade that changes the Chat node interface may still need adjustment, but the plugin no longer depends on CSS Modules hash names.

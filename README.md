@@ -4,7 +4,7 @@
 
 # dsh-language-bridge
 
-**给每个模型指定一种工作语言** —— 你用自己的语言输入，模型用它的工作语言回答，DeepSeek Flash 在中间翻译。
+**给每个模型指定一种工作语言** —— 你用自己的语言输入，模型用它的工作语言回答，翻译由 DeepSeek Flash 或你选择的任意已配置文本模型完成。
 
 <img src="https://img.shields.io/badge/DeepSeek_Harness-社区插件-4d6bfe?style=flat-square" alt="DeepSeek Harness 社区插件">
 <img src="https://img.shields.io/badge/翻译-DeepSeek_Flash-4d6bfe?style=flat-square" alt="翻译：DeepSeek Flash">
@@ -28,10 +28,12 @@
 
 ## 功能
 
+- 🧩 **翻译模型可选** — 默认用 DeepSeek Flash；也可以从已配置的模型列表中选择任意文本模型，输入和回答都用它翻译。
+- 🕹️ **自动 / 手动模式** — 自动模式照旧；手动模式下，输入框左侧的“翻译输入”开关控制输入是否翻译，回答不自动翻译，点回复下方的“翻译”按钮才翻译。
 - 🧭 **模型 → 语言规则** — 有序列表，模型 id 用正则匹配（不区分大小写），第一条命中的生效；没有命中的模型保持原样。
 - 🌐 **你的语言** — 任意 BCP 47 代码（`es`、`ja`、`zh-CN`…），或 `auto` 跟随界面语言。
-- ➡️ **输入翻译** — 发送前把你写的文字翻译成工作语言。代码块、行内代码、链接、`@路径` 原样保留。
-- ⬅️ **回答翻译** — 每轮结束后把回答换成译文显示，「查看原文 / 查看译文」原位切换。思考内容不翻译。
+- ➡️ **输入翻译** — 发送前把你写的文字翻译成工作语言；手动模式下由输入框开关决定。代码块、行内代码、链接、`@路径` 原样保留。
+- ⬅️ **回答翻译** — 自动模式在一轮结束后换成译文；手动模式点“翻译”才翻译。翻译存在后，在「显示原文 / 显示翻译」之间原位切换。思考内容不翻译。
 - 📌 **保持工作语言** — 对桥接的模型在系统提示里加一条规则，要求它即使收到其他语言的工具输出也用工作语言思考和回答。
 - ⚠️ **失败可见** — 翻译失败时照常发送原文，不丢这一轮，并在消息下方显示警告。
 - 🆓 **同语言零成本** — 你的语言和模型的工作语言相同（如 `en-GB` 与 `en`）时，不翻译、不加系统提示、不产生费用。
@@ -44,7 +46,7 @@
 
 ## 安装
 
-**需要**：DeepSeek Harness（已在 macOS 版 0.2.1-rc.5 上测试），并在其中配置 DeepSeek API key 或登录 DeepSeek 账号，翻译由 DeepSeek Flash 完成。
+**需要**：DeepSeek Harness（已在 macOS 版 0.2.1-rc.5 上测试）。默认翻译路由需要配置 DeepSeek API key 或登录 DeepSeek 账号；也可以在设置里改选任意已配置的文本模型，此时不再需要 DeepSeek 凭据。
 
 **最快**：把下面这句话发给 DSH 里的任意会话，让它自己安装：
 
@@ -95,9 +97,13 @@ git clone https://github.com/tonyzdev/dsh-language-bridge ~/.dsh/local-plugins/d
 
 | 字段 | 说明 |
 | --- | --- |
+| **翻译模式** | `自动`：输入和回答都自动翻译。`手动`：输入由输入框左侧的“翻译输入”开关控制；回答不自动翻译，点“翻译”按钮才翻译。 |
 | **你的语言** | 填 `auto` 时，浏览器把界面语言上报给 Host 并保存下来；界面语言 `zh` 按 `zh-CN` 处理。 |
 | **模型规则** | 可增删、上下移动。正则和语言代码在表单里即时校验，有错误时不能保存。 |
+| **翻译模型** | 默认 `自动：DeepSeek Flash`，使用 DeepSeek API key 或 DeepSeek 账号。也可以从当前 Host 已配置的文本模型里选一个；选择后输入和回答都用它翻译。 |
 | **测试模型 id** | 输入一个模型 id，查看会命中哪条规则、是否需要翻译。 |
+
+手动模式下，输入框左侧有一个 per-session 的“翻译输入”开关：打开后，该会话之后发送的输入都会翻译，直到关闭；它不写入会话日志，刷新页面会从 Host 读回。回复按钮挂在每轮最后一条 assistant 消息上，翻译整个 Turn 的文本。
 
 **默认规则**
 
@@ -110,15 +116,15 @@ git clone https://github.com/tonyzdev/dsh-language-bridge ~/.dsh/local-plugins/d
 GPT 规则带边界，匹配 `gpt-5`、`openai/gpt-4o`、`chatgpt-4o`、`gpt-oss`，不会误中 `egpt-1`、`mygpt` 这类 id。
 
 > [!TIP]
-> 设置保存在 `$DSH_HOME/storages/language-bridge.json`（`DSH_HOME` 默认为 `~/.dsh`），优先级高于 `cordis.patch.yml`。也可以在 `cordis.patch.yml` 里用 `rules`、`userLanguage` 设初始值，用 `provider`（`auto` / `deepseek-official` / `deepseek-account`）、`translateInput`、`translateOutput` 调整行为。
+> 设置保存在 `$DSH_HOME/storages/language-bridge.json`（`DSH_HOME` 默认为 `~/.dsh`），优先级高于 `cordis.patch.yml`。也可以在 `cordis.patch.yml` 里用 `rules`、`userLanguage`、`translationModel` 设初始值，用 `mode`（`auto` / `manual`）、`provider`（`auto` / `deepseek-official` / `deepseek-account`）、`translateInput`、`translateOutput` 调整行为。
 
 ## 工作原理
 
 ```mermaid
 flowchart LR
-    A([你的输入]) -- 语言检测 --> B[DeepSeek Flash<br/>翻译]
+    A([你的输入]) -- 语言检测 --> B[DeepSeek Flash / 所选模型<br/>翻译]
     B --> C[["模型<br/>工作语言 + 系统提示规则"]]
-    C -- 语言检测 --> D[DeepSeek Flash<br/>翻译]
+    C -- 语言检测 --> D[DeepSeek Flash / 所选模型<br/>翻译]
     D --> E([你看到的回答])
     classDef tr fill:#4d6bfe,stroke:#4d6bfe,color:#fff
     classDef model fill:#1f2335,stroke:#4d6bfe,color:#fff
@@ -130,11 +136,12 @@ flowchart LR
 
 | 文件 | 位置 | 作用 |
 | --- | :---: | --- |
-| `index.js` | Host | `agent/pre-step` 翻译输入；系统提示段落；`/api/language-bridge/*` 接口（回答翻译、设置读写、上报界面语言，仅限 owner） |
-| `rules.js` | 共用 | 规则匹配、语言代码校验、设置合并、系统提示文本（纯函数） |
+| `index.js` | Host | `agent/pre-step` 翻译输入；系统提示段落；`/api/language-bridge/*` 接口（回答翻译、模型列表、输入翻译开关、设置读写、上报界面语言，仅限 owner） |
+| `rules.js` | 共用 | 规则匹配、语言代码校验、翻译模型校验、设置合并、系统提示文本（纯函数） |
+| `translate.js` | Host | 选中模型翻译用的提示词和缓存键（纯函数） |
 | `detect.js` | 共用 | 判断文本是否还需要翻译（纯函数） |
 | `protect.js` | 共用 | 用占位符保护代码和链接，分块翻译 |
-| `client.js` | 浏览器 | 回答原位替换和切换、用户消息的「查看发送内容 / 查看原文」和失败警告、设置页 |
+| `client.js` | 浏览器 | 回答原位替换和切换、手动翻译按钮、输入框“翻译输入”开关、包装用户消息并在气泡下方提供「查看发送内容 / 查看原文」和失败警告、设置页 |
 | `cordis.patch.yml` | 补丁 | 插入 translator 服务行和本插件行 |
 
 <details>
@@ -142,9 +149,11 @@ flowchart LR
 
 <br>
 
-- 翻译走 dsh 自带的 `@deepseek-ai/dsh-experimental-translator`，优先 `deepseek-official`（API key），其次 `deepseek-account`。付费结果存在会话里，重新打开不重复收费。
+- 自动翻译走 dsh 自带的 `@deepseek-ai/dsh-experimental-translator`，优先 `deepseek-official`（API key），其次 `deepseek-account`。付费结果存在会话里，重新打开不重复收费。
+- 选择自定义翻译模型后，插件直接通过 `ctx.llm` 调用该模型；译文缓存在 Host 内存中，进程重启后重新计费，不会写入会话。
 - 原文存在消息的 `source.languageBridge`，模型看不到，只用于界面显示。
 - 只翻译你写的消息；系统注入的上下文、子代理消息不翻译。
+- 手动模式的输入开关是 Host 的 per-session 运行时状态，不写入设置文件；切换模式到自动时会清空。
 - 翻译模型丢掉占位符时，改为只翻译占位符之间的文字，保证代码和链接不丢。
 - 设置页用的是插件详情页的 `plugins.bundle.config` 槽位，没有用 Harness 自带的配置表单：后者需要 `schemastery`，而 `link:` 安装的本地插件解析不到这个包。
 
@@ -160,7 +169,7 @@ flowchart LR
 4. **仍无法判断** — 只有你的语言和目标用不同文字时才不翻译（日语用户输入 `run tests`），其他情况都翻译。
 
 > [!IMPORTANT]
-> 取舍是**宁可多翻译，不漏翻译**。多翻译一次只是一小笔 DeepSeek Flash 费用，而且译文和原文相同时不会替换，也不显示切换按钮；漏翻译则是模型收到错误语言的文本，而且没人发现。
+> 取舍是**宁可多翻译，不漏翻译**。多翻译一次只是一小笔翻译费用，而且译文和原文相同时不会替换，也不显示切换按钮；漏翻译则是模型收到错误语言的文本，而且没人发现。
 
 代价：
 
@@ -188,7 +197,7 @@ flowchart LR
 node --test test/*.test.js
 ```
 
-测试覆盖规则顺序和匹配、语言检测（拉丁↔拉丁、中日韩/西里尔/阿拉伯/天城文双向、标识符混排）、受保护片段、占位符回退，以及旧字段的读取和失败警告的显示。
+测试覆盖规则顺序和匹配、语言检测（拉丁↔拉丁、中日韩/西里尔/阿拉伯/天城文双向、标识符混排）、受保护片段、占位符回退、自动/手动模式、输入开关、翻译模型校验与自定义翻译路由，以及旧字段的读取和失败警告的显示。
 
 > [!NOTE]
 > 修改 `index.js` 或 `cordis.patch.yml` 后需要重启 DeepSeek Harness；修改 `client.js` 后若界面没变化，重新安装并刷新页面。
@@ -201,9 +210,11 @@ node --test test/*.test.js
 - 能看到的思考内容取决于模型路由，可能只是摘要；看不到时无法确认模型用什么语言思考。
 - 只有代码块、行内代码、链接和 `@路径` 受保护。没加反引号的命令和引文也会被翻译，比如 `printf "..."` 里的字符串。不想被翻译的内容请放进反引号。英文句子里夹的一段中文也会被翻译。
 - 会话日志和模型输入里是译文（插件只能在消息写入前改写）；原文只用于界面显示。
-- 回答在一轮结束后才换成译文，生成过程中显示的是模型原文。
+- 自动模式的回答在一轮结束后才换成译文，生成过程中显示的是模型原文。
 - `auto` 在浏览器上报界面语言之前无法判断是否同语言，这期间只靠语言检测。
-- 每段未缓存的文本是一次付费 DeepSeek Flash 请求。
+- 每段未缓存的文本是一次付费请求：自动路由是 DeepSeek Flash，自定义模型则是所选模型。
+- 自定义翻译模型的译文只缓存在 Host 内存里，重启后重新计费。
+- 手动模式的输入开关是 per-session 持久开关，不会每发一条自动关闭；切回自动模式时会清空。
 - 按钮和警告文字支持中、英、日、西、法、德、俄、葡八种语言；设置页只有中英文，其他语言显示英文。
 - 与官方「推理翻译」bundle 同时启用时，两者各挂一份 translator 服务，可能冲突。
-- 插件接管了用户消息的渲染，Harness 升级改动 Chat 结构后可能需要调整。
+- 插件包装了 Harness 的用户消息渲染器，不重写气泡布局；原文切换和失败警告显示在气泡下方。Harness 升级改动 Chat 节点接口后仍可能需要调整，但不再依赖 CSS Modules 的哈希类名。

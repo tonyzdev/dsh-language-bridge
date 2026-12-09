@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "语言桥接",
-    "description": "为每个模型设置工作语言。DeepSeek 把你的输入翻译成该语言再发送，并把回答翻译成你的语言显示。"
+    "description": "为每个模型设置工作语言，自动或手动使用 DeepSeek Flash 或你选择的模型翻译。"
   }
 }

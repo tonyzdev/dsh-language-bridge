@@ -76,10 +76,28 @@ export function validateRules(input) {
   return { rules, errors }
 }
 
+/** Translation mode; anything invalid falls back to automatic on read, and is rejected on save. */
+export function normalizeMode(input) {
+  return input === 'auto' || input === 'manual' ? input : undefined
+}
+
 /** `auto` or a canonical tag; undefined when invalid. */
 export function validateUserLanguage(input) {
   if (typeof input === 'string' && input.trim().toLowerCase() === 'auto') return 'auto'
   return canonicalLanguage(input)
+}
+
+/**
+ * Shape of a saved translation route. `null`/undefined means the automatic
+ * DeepSeek Flash route. Existence of the route is checked by the Host against
+ * the live model catalog, not here.
+ */
+export function normalizeTranslationModel(input) {
+  if (input === null || input === undefined) return undefined
+  if (typeof input !== 'object') return undefined
+  const provider = typeof input.provider === 'string' ? input.provider.trim() : ''
+  const model = typeof input.model === 'string' ? input.model.trim() : ''
+  return provider === '' || model === '' ? undefined : { provider, model }
 }
 
 export function compileRules(rules) {
@@ -113,7 +131,20 @@ export function resolveSettings(config = {}, saved = {}) {
     : config.rules !== undefined ? pick(config.rules)
       : DEFAULT_RULES.map((rule) => ({ ...rule }))
   const userLanguage = validateUserLanguage(saved.userLanguage) ?? validateUserLanguage(config.userLanguage) ?? 'auto'
-  return { rules, userLanguage, uiLocale: typeof saved.uiLocale === 'string' ? saved.uiLocale : undefined, issues }
+  // A saved `null` is an explicit return to automatic DeepSeek Flash and must
+  // override a model seeded in the patch file.
+  const translationModel = saved.translationModel !== undefined
+    ? normalizeTranslationModel(saved.translationModel)
+    : normalizeTranslationModel(config.translationModel)
+  const mode = normalizeMode(saved.mode) ?? normalizeMode(config.mode) ?? 'auto'
+  return {
+    rules,
+    userLanguage,
+    mode,
+    translationModel,
+    uiLocale: typeof saved.uiLocale === 'string' ? saved.uiLocale : undefined,
+    issues,
+  }
 }
 
 /** Short rule for the system prompt. It makes the language likely, it cannot enforce it. */

@@ -1,15 +1,17 @@
 /**
  * Host half of the language bridge.
  *
- * - `agent/pre-step`: when the step's model matches a rule, user-authored text is translated
- *   into that model's working language by DeepSeek before it enters the step, so the durable
- *   `user/message` (and therefore the model input) is in the working language.
+ * - `agent/pre-step`: in automatic mode, when the step's model matches a rule,
+ *   user-authored text is translated into that model's working language before it
+ *   enters the step. Manual mode does this only while the Session's composer switch
+ *   is on, so the durable `user/message` and the model input stay in that language.
  * - system prompt section: asks bridged models to reason and reply in their working language.
  * - `POST /api/language-bridge/translate`: the browser half asks for the translation of one
- *   completed Turn into the user's language. Paid DeepSeek results are stored by the
- *   translator in the Session, so reopening reuses them.
- * - `/api/language-bridge/settings` and `/locale`: the GUI settings page and the UI locale
- *   that `auto` follows. Saved settings apply from the next step, without a restart.
+ *   completed Turn into the user's language. The automatic route uses DeepSeek Flash through
+ *   the translator service; a selected model uses `ctx.llm` directly.
+ * - `/api/language-bridge/settings`, `/models`, `/input-intent` and `/locale`: the GUI
+ *   settings page, selectable translation models, the manual-mode input switch, and the
+ *   UI locale that `auto` follows. Saved settings apply from the next step, without a restart.
  */
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
@@ -17,15 +19,20 @@ import { dirname, join } from 'node:path'
 import { needsTranslation } from './detect.js'
 import { translateProtected } from './protect.js'
 import {
-  compileRules, effectiveUserLanguage, fromUiLocale, modelLanguage, resolveSettings, sameLanguage,
-  validateRules, validateUserLanguage, workingLanguageRule,
+  compileRules, effectiveUserLanguage, fromUiLocale, modelLanguage, normalizeMode, normalizeTranslationModel,
+  resolveSettings, sameLanguage, validateRules, validateUserLanguage, workingLanguageRule,
 } from './rules.js'
+import { translationCacheKey, translationPrompt } from './translate.js'
 
-export const inject = ['translator', 'connection', 'systemPrompt']
+export const inject = ['translator', 'llm', 'connection', 'systemPrompt']
 
 const API = '/api/language-bridge'
 const PROVIDER_PREFERENCE = ['deepseek-official', 'deepseek-account']
 const PROVIDER_TTL_MS = 60_000
+const MODEL_TTL_MS = 60_000
+const TRANSLATION_MAX_TOKENS = 8192
+const TRANSLATION_TIMEOUT_MS = 60_000
+const TRANSLATION_CACHE_LIMIT = 256
 // Before the Harness's environment-bearing prompt suffix (10000), so it stays in the reusable prefix.
 const PROMPT_ORDER = 9900
 
@@ -66,6 +73,61 @@ export function apply(ctx, config = {}) {
   }
 
   const userLanguage = () => effectiveUserLanguage(settings.userLanguage, settings.uiLocale)
+
+  // Selected-model translations are cached in Host memory. The translator keeps
+  // its DeepSeek results in the Session, but an arbitrary route has no such
+  // durable cache; this still avoids paying twice while the Host runs.
+  const translationCache = new Map()
+  function cachedTranslation(key) {
+    const value = translationCache.get(key)
+    if (value === undefined) return undefined
+    translationCache.delete(key)
+    translationCache.set(key, value)
+    return value
+  }
+  function rememberTranslation(key, value) {
+    translationCache.delete(key)
+    translationCache.set(key, value)
+    while (translationCache.size > TRANSLATION_CACHE_LIMIT) {
+      const oldest = translationCache.keys().next().value
+      if (oldest === undefined) break
+      translationCache.delete(oldest)
+    }
+  }
+
+  let modelCatalog
+  /** Text models this Host can route to; adapter discovery failures only drop that provider. */
+  async function listTranslationModels() {
+    if (modelCatalog !== undefined && Date.now() - modelCatalog.at < MODEL_TTL_MS) return modelCatalog.models
+    const providers = ctx.llm.listProviders()
+    const catalogs = await Promise.all(providers.map(async (provider) => {
+      try {
+        return { provider, models: await ctx.llm.listModels(provider.id) }
+      } catch (error) {
+        logger.warn?.(`language-bridge: could not list models for ${provider.id}: ${error?.message ?? error}`)
+        return { provider, models: [] }
+      }
+    }))
+    const models = []
+    for (const { provider, models: available } of catalogs) {
+      for (const model of available) {
+        if (Array.isArray(model.inputModalities) && !model.inputModalities.includes('text')) continue
+        models.push({
+          provider: provider.id,
+          providerName: provider.name,
+          model: model.id,
+          name: model.name,
+        })
+      }
+    }
+    modelCatalog = { at: Date.now(), models }
+    return models
+  }
+
+  function sameModel(left, right) {
+    return left.provider === right.provider && left.model === right.model
+  }
+
   /** Working language when this model is bridged; a no-op pair is not bridged and costs nothing. */
   function bridgeLanguage(model) {
     const language = modelLanguage(compiled, model)
@@ -81,8 +143,18 @@ export function apply(ctx, config = {}) {
     const model = event.data?.model
     if (typeof model === 'string') routes.set(session.id, { provider: event.data.provider, model })
   })
+  // Persistent manual-mode input switch, one per live Session. It is runtime
+  // state, not a durable setting: the composer switch is the only writer.
+  const inputIntents = new Map()
+  const inputIntentOf = (sessionId) => inputIntents.get(sessionId) === true
+  function setInputIntent(sessionId, translate) {
+    if (translate) inputIntents.set(sessionId, true)
+    else inputIntents.delete(sessionId)
+    return translate
+  }
   ctx.on('session/disposed', (session) => {
     routes.delete(session.id)
+    inputIntents.delete(session.id)
   })
 
   function routeOfAgent(agent) {
@@ -119,7 +191,57 @@ export function apply(ctx, config = {}) {
     return task
   }
 
-  async function translateChunk(sessionId, text, targetLanguage, signal) {
+  /** Translate through the model chosen in settings; undefined when automatic DeepSeek is active. */
+  async function translateWithModel(text, targetLanguage, sourceLanguage, signal) {
+    const selection = settings.translationModel
+    if (selection === undefined) return undefined
+    const key = translationCacheKey(selection, targetLanguage, sourceLanguage, text)
+    const cached = cachedTranslation(key)
+    if (cached !== undefined) return cached
+    const timeout = typeof AbortSignal.timeout === 'function' ? AbortSignal.timeout(TRANSLATION_TIMEOUT_MS) : undefined
+    const effective = timeout === undefined ? signal : AbortSignal.any(signal === undefined ? [timeout] : [signal, timeout])
+    const prepared = await ctx.llm.prepareCall(
+      { provider: selection.provider, model: selection.model },
+      effective,
+      (controls, model) => {
+        // Translation never needs deep reasoning; use the cheapest advertised
+        // effort, preferring an explicit off switch. Cap output at the model's
+        // own default when that is smaller than our translation ceiling.
+        const effort = model.reasoning?.efforts.find(({ id }) => id === 'off') ?? model.reasoning?.efforts[0]
+        const maxTokens = Math.min(model.defaultMaxTokens ?? TRANSLATION_MAX_TOKENS, TRANSLATION_MAX_TOKENS)
+        return {
+          ...controls,
+          maxTokens,
+          ...effort === undefined ? {} : { reasoningEffort: effort.id },
+        }
+      },
+    )
+    const system = translationPrompt(targetLanguage, sourceLanguage)
+    const messages = [{ role: 'user', content: [{ type: 'text', text }] }]
+    let output = ''
+    let terminal
+    for await (const chunk of prepared.stream({ ...prepared.config, system, messages, signal: effective })) {
+      if (chunk.type === 'text-delta') output += chunk.text
+      else if (chunk.type === 'tool-call-delta') throw new Error('translation model returned a tool call')
+      else if (chunk.type === 'finish') terminal = chunk.reason
+    }
+    effective?.throwIfAborted()
+    if (terminal?.kind !== 'stop') {
+      const failure = terminal?.failure
+      const detail = failure === undefined
+        ? ''
+        : `: ${failure.code}${failure.status === undefined ? '' : ` HTTP ${failure.status}`}${failure.message === '' ? '' : ` — ${failure.message}`}`
+      throw new Error(`translation model did not finish normally (${terminal?.kind ?? 'no finish'}${detail})`)
+    }
+    const translated = output.trim()
+    if (translated === '') throw new Error('translation model returned empty text')
+    rememberTranslation(key, translated)
+    return translated
+  }
+
+  async function translateChunk(sessionId, text, targetLanguage, sourceLanguage, signal) {
+    const selected = await translateWithModel(text, targetLanguage, sourceLanguage, signal)
+    if (selected !== undefined) return selected
     const provider = await pickProvider(signal)
     const request = { text, targetLanguage, provider, sessionId }
     try {
@@ -138,7 +260,7 @@ export function apply(ctx, config = {}) {
   const translateText = (sessionId, text, target, source, signal) => translateProtected(text, {
     max: Math.max(200, (ctx.translator.maxTextChars ?? 4000) - 100),
     wanted: (body) => needsTranslation(body, { target, source }),
-    translate: (body) => translateChunk(sessionId, body, target, signal),
+    translate: (body) => translateChunk(sessionId, body, target, source, signal),
   })
 
   async function translateUserMessage(sessionId, message, target, source, signal) {
@@ -176,6 +298,12 @@ export function apply(ctx, config = {}) {
     const decision = await next()
     if (!options.translateInput || decision.kind !== 'enter') return decision
     const { agent, signal } = payload
+    if (settings.mode === 'manual') {
+      // The composer switch is a persistent per-Session opt-in. Tool
+      // continuations and other non-user steps never consume it.
+      const hasUserMessage = decision.messages.some((message) => message.role === 'user' && message.source?.kind === 'user')
+      if (!hasUserMessage || !inputIntentOf(agent.id)) return decision
+    }
     const target = bridgeLanguage(payload.modelSelection?.model ?? routeOfAgent(agent)?.model)
     if (target === undefined) return decision
     const source = userLanguage()
@@ -210,9 +338,51 @@ export function apply(ctx, config = {}) {
   }
 
   const settingsView = () => ({
+    mode: settings.mode,
     rules: settings.rules,
     userLanguage: settings.userLanguage,
     resolvedUserLanguage: userLanguage() ?? null,
+    translationModel: settings.translationModel ?? null,
+    translateInput: options.translateInput,
+    translateOutput: options.translateOutput,
+  })
+
+  ctx.connection.fetch.register({
+    path: `${API}/input-intent`,
+    methods: ['GET', 'POST'],
+    requestBody: 'buffered',
+    fetch: async (request) => {
+      if (request.method === 'GET') {
+        const sessionId = new URL(request.url).searchParams.get('sessionId')
+        if (sessionId === null || sessionId === '') return reply(400, { error: 'sessionId is required' })
+        return reply(200, { translate: inputIntentOf(sessionId) })
+      }
+      let body
+      try {
+        body = await request.json()
+      } catch {
+        return reply(400, { error: 'invalid JSON body' })
+      }
+      const { sessionId, translate } = body ?? {}
+      if (typeof sessionId !== 'string' || sessionId === '' || typeof translate !== 'boolean') {
+        return reply(400, { error: 'sessionId and translate are required' })
+      }
+      return reply(200, { translate: setInputIntent(sessionId, translate) })
+    },
+  })
+
+  ctx.connection.fetch.register({
+    path: `${API}/models`,
+    methods: ['GET'],
+    requestBody: 'buffered',
+    fetch: async () => {
+      try {
+        return reply(200, { models: await listTranslationModels() })
+      } catch (error) {
+        logger.warn?.(`language-bridge: could not list translation models: ${error?.message ?? error}`)
+        return reply(502, { error: 'could not list models' })
+      }
+    },
   })
 
   ctx.connection.fetch.register({
@@ -230,9 +400,29 @@ export function apply(ctx, config = {}) {
       const { rules, errors } = validateRules(body?.rules)
       const language = validateUserLanguage(body?.userLanguage)
       if (language === undefined) errors.push({ index: -1, field: 'userLanguage', code: 'invalid-language' })
+      const patch = { rules, userLanguage: language }
+      if (Object.prototype.hasOwnProperty.call(body ?? {}, 'mode')) {
+        const mode = normalizeMode(body.mode)
+        if (mode === undefined) errors.push({ index: -1, field: 'mode', code: 'invalid-mode' })
+        else patch.mode = mode
+      }
+      if (Object.prototype.hasOwnProperty.call(body ?? {}, 'translationModel')) {
+        const selected = normalizeTranslationModel(body.translationModel)
+        if (body.translationModel !== null && selected === undefined) {
+          errors.push({ index: -1, field: 'translationModel', code: 'invalid-model' })
+        } else if (selected !== undefined) {
+          const available = await listTranslationModels()
+          if (!available.some((entry) => sameModel(entry, selected))) {
+            errors.push({ index: -1, field: 'translationModel', code: 'model-unavailable' })
+          }
+        }
+        patch.translationModel = selected ?? null
+      }
       if (errors.length > 0) return reply(422, { errors })
       try {
-        persist({ rules, userLanguage: language })
+        persist(patch)
+        // Manual input switches have no meaning in automatic mode.
+        if (patch.mode === 'auto') inputIntents.clear()
       } catch (error) {
         logger.warn?.(`language-bridge: could not save settings: ${error?.message ?? error}`)
         return reply(500, { error: 'could not save settings' })
