@@ -35,13 +35,13 @@ A community plugin for [DeepSeek Harness](https://github.com/deepseek-ai/deepsee
 - ➡️ **Input translation** — translates what you wrote into the working language before sending. Code blocks, inline code, links and `@paths` are kept as is.
 - ⬅️ **Reply translation** — after each turn the reply is swapped for its translation, with "View original / View translation" toggling in place. Thinking content is not translated.
 - 📌 **Stay in the working language** — adds a rule to the system prompt of bridged models asking them to think and answer in the working language even when tool output arrives in another language.
-- ⚠️ **Failures are visible** — if translation fails, the original text is sent as usual so the turn is not lost, and a warning is shown under the message.
+- ⚠️ **Failures are visible, and can be held** — every input translation is retried first, with increasing waits. By default a failure still sends the original text so the turn is not lost, and a warning appears under the message. The settings page can instead choose **do not send**: the Host keeps the message and a banner above the composer offers Retry, Send the original anyway, and Put back in the composer.
 - 🆓 **Same language, zero cost** — when your language and the model's working language are the same (e.g. `en-GB` and `en`), nothing is translated, no system prompt is added and nothing is charged.
 
 <p align="center">
   <img src="docs/translation-failed.png" width="740" alt="When translation fails, the message shows “⚠ Translation failed: the model received your original text” underneath">
   <br>
-  <sub>When translation fails, the original text is sent as usual and a warning is shown under the message.</sub>
+  <sub>The screenshot shows the default: a failed translation still sends the original text and warns under the message. Choose “Do not send” to hold it for a retry instead.</sub>
 </p>
 
 ## Installation
@@ -98,10 +98,13 @@ Open Plugins → Language Bridge. Changes take effect from the next step after s
 | Field | Description |
 | --- | --- |
 | **Translation mode** | `Automatic` translates input and replies. `Manual` uses the “Translate input” switch at the left of the composer for input; replies are not translated automatically and use their Translate button. |
+| **When input translation fails** | `Send the original text` keeps the old behavior: the message is sent untranslated and warned under the bubble. `Do not send` rejects the step, keeps the message on the Host, and shows a banner above the composer with Retry, Send the original anyway, and Put back in the composer. |
 | **Your language** | With `auto`, the browser reports the interface language to the Host, which stores it; an interface language of `zh` is treated as `zh-CN`. |
 | **Model rules** | Rules can be added, removed and moved up or down. Regexes and language codes are validated live in the form; you cannot save while there are errors. |
 | **Translation model** | `Automatic: DeepSeek Flash` uses a DeepSeek API key or account. You can also pick any text model configured in the Host; input and replies are then translated by that model. |
 | **Test a model id** | Enter a model id to see which rule it matches and whether translation would apply. |
+
+Input translation is retried before a failure is reported: the default waits are 0.5 s, 1.5 s and 4 s, configurable with `retryDelays` in the patch file. A held message lives in Host memory only — a page refresh keeps it, a Host restart drops it, and nothing was ever sent.
 
 In manual mode, a per-session “Translate input” switch sits at the left of the composer. While it is on, every input sent in that session is translated until you turn it off; it is not written to the session log, and a refresh reads its state back from the Host. The reply button sits on the last assistant message of each turn and translates that turn’s text.
 
@@ -136,12 +139,12 @@ flowchart LR
 
 | File | Where | Role |
 | --- | :---: | --- |
-| `index.js` | Host | Translates input in `agent/pre-step`; system-prompt section; `/api/language-bridge/*` endpoints (reply translation, model list, input switch, reading/writing settings, reporting the interface language; owner only) |
+| `index.js` | Host | Translates input in `agent/pre-step` with retries and optional holding; system-prompt section; `/api/language-bridge/*` endpoints (reply translation, model list, input switch, held messages, reading/writing settings, reporting the interface language; owner only) |
 | `rules.js` | Shared | Rule matching, language-code and translation-model validation, settings merging, system-prompt text (pure functions) |
 | `translate.js` | Host | Prompt and cache key for the selected-model route (pure functions) |
 | `detect.js` | Shared | Decides whether a text still needs translating (pure functions) |
 | `protect.js` | Shared | Protects code and links with placeholders, translates in chunks |
-| `client.js` | Browser | In-place replacement and toggling of replies, the manual Translate button, the composer input switch, a wrapper around user messages with "View sent text / View original" and the failure warning below the bubble, the settings page |
+| `client.js` | Browser | In-place replacement and toggling of replies, the manual Translate button, the composer input switch, a wrapper around user messages with "View sent text / View original" and the failure warning below the bubble, the held-message banner above the composer, the settings page |
 | `cordis.patch.yml` | Patch | Inserts the translator service entry and this plugin's entry |
 
 <details>
@@ -197,7 +200,7 @@ Old sessions are unaffected: originals the old plugin stored in `source.claudeZh
 node --test test/*.test.js
 ```
 
-The tests cover rule ordering and matching, language detection (Latin↔Latin; CJK/Cyrillic/Arabic/Devanagari in both directions; mixed-in identifiers), protected fragments, placeholder fallback, automatic/manual modes, the input switch, translation-model validation and the selected-model route, as well as reading the legacy field and displaying the failure warning.
+The tests cover rule ordering and matching, language detection (Latin↔Latin; CJK/Cyrillic/Arabic/Devanagari in both directions; mixed-in identifiers), protected fragments, placeholder fallback, automatic/manual modes, the input switch, translation-model validation and the selected-model route, retry backoff and failure-mode merging, holding a failed prompt and retrying/releasing/sending it anyway, as well as reading the legacy field and displaying the failure warning.
 
 > [!NOTE]
 > After changing `index.js` or `cordis.patch.yml`, restart DeepSeek Harness; if the UI does not change after editing `client.js`, reinstall and refresh the page.
@@ -214,6 +217,8 @@ The tests cover rule ordering and matching, language detection (Latin↔Latin; C
 - With `auto`, the plugin cannot tell whether the languages match until the browser has reported the interface language; until then it relies on language detection alone.
 - Every uncached segment of text is one paid request: DeepSeek Flash on the automatic route, or the selected model.
 - A selected translation model keeps its translations only in Host memory for the life of the process.
+- In hold mode the held message lives in Host memory: a page refresh keeps the banner, a Host restart drops it along with the retry. Sending another message that translates successfully also clears the held text; use Put back in the composer first if you want to keep it.
+- In hold mode a failed steering message rejects the step it was claimed for, so the running turn ends; the whole claimed batch is held and resent as normal turns.
 - The manual-mode input switch is per-session and persistent, not one-shot; switching to automatic clears it.
 - Button and warning text is available in eight languages: Chinese, English, Japanese, Spanish, French, German, Russian and Portuguese; the settings page is Chinese and English only, with English shown for other languages.
 - When enabled together with the official reasoning-translation bundle (推理翻译), each mounts its own translator service and the two may conflict.

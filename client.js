@@ -26,11 +26,21 @@ window.__ModuleLoader__.load({
       viewOriginalHint: '显示你输入的原文',
       viewSentHint: '显示实际发给模型的文本',
       inputFailed: '⚠ 翻译失败，模型收到的是未翻译的原文',
+      holdFailed: '⚠ 翻译失败，消息没有发送',
+      holdRetry: '重试',
+      holdRetrying: '重试中…',
+      holdRetryFailed: '重试失败：{error}',
+      holdSendOriginal: '仍然发送原文',
+      holdEdit: '放回输入框',
       'settings.intro': '为模型设置工作语言：输入先翻译成该语言再发给模型，回答翻译成你的语言显示。规则从上到下匹配，第一条命中的生效；没有命中的模型不做桥接。保存后从下一步开始生效，无需重启。',
       'settings.mode': '翻译模式',
       'settings.modeAuto': '自动：输入和回答都自动翻译',
       'settings.modeManual': '手动：输入用输入框开关，回答点按钮翻译',
       'settings.modeHint': '手动模式下，输入框左侧的“翻译输入”开关打开时才会翻译输入；回答不会自动翻译，只在点击“翻译”后翻译。',
+      'settings.failure': '翻译失败时',
+      'settings.failureFallback': '发送原文（模型可能用你的语言回答）',
+      'settings.failureHold': '不发送，在输入框上方等待重试',
+      'settings.failureHint': '翻译会先自动重试，等待时间逐次递增。选择“不发送”后，原文会留在 Host 内，直到你点重试、仍然发送原文或放回输入框。',
       'settings.userLanguage': '你的语言',
       'settings.userLanguageHint': 'BCP 47 代码（如 es、ja、zh-CN），或 auto 跟随界面语言',
       'settings.translationModel': '翻译模型',
@@ -86,11 +96,21 @@ window.__ModuleLoader__.load({
       viewOriginalHint: 'Show the text you typed',
       viewSentHint: 'Show the text sent to the model',
       inputFailed: '⚠ Translation failed: the model received your original text',
+      holdFailed: '⚠ Translation failed — the message was not sent',
+      holdRetry: 'Retry',
+      holdRetrying: 'Retrying…',
+      holdRetryFailed: 'Retry failed: {error}',
+      holdSendOriginal: 'Send the original anyway',
+      holdEdit: 'Put back in the composer',
       'settings.intro': 'Set the language each model works in: your input is translated into it before sending, and replies are translated into your language. Rules are checked top to bottom and the first match wins; a model with no match is not bridged. Saved changes apply from the next step, with no restart.',
       'settings.mode': 'Translation mode',
       'settings.modeAuto': 'Automatic: translate input and replies',
       'settings.modeManual': 'Manual: input uses the composer switch, replies translate on demand',
       'settings.modeHint': 'In manual mode, input is translated only while the “Translate input” switch at the left of the composer is on. Replies are not translated automatically; click Translate on the reply.',
+      'settings.failure': 'When input translation fails',
+      'settings.failureFallback': 'Send the original text (the model may reply in your language)',
+      'settings.failureHold': 'Do not send; wait for a retry above the composer',
+      'settings.failureHint': 'Translation is retried automatically with increasing waits. With “Do not send”, the original text stays on the Host until you retry, send it anyway, or put it back in the composer.',
       'settings.userLanguage': 'Your language',
       'settings.userLanguageHint': 'A BCP 47 code (es, ja, zh-CN), or auto to follow the UI language',
       'settings.translationModel': 'Translation model',
@@ -133,12 +153,12 @@ window.__ModuleLoader__.load({
       'inputToggleFailed': 'Could not save the switch: {error}',
     };
     const bubbleLabels = {
-      ja: { showTranslation: '翻訳を表示', showOriginal: '原文を表示', showTranslationHint: 'この回答を DeepSeek の翻訳に置き換えます', showOriginalHint: 'モデルの元の回答を表示します', translating: '翻訳中…', failed: '翻訳に失敗しました。クリックで再試行', viewOriginal: '原文を表示', viewSent: '送信内容を表示', viewOriginalHint: '入力した原文を表示します', viewSentHint: 'モデルに送信したテキストを表示します', inputFailed: '⚠ 翻訳に失敗しました。モデルには原文が送信されました' },
-      es: { showTranslation: 'Ver traducción', showOriginal: 'Ver original', showTranslationHint: 'Sustituir esta respuesta por la traducción de DeepSeek', showOriginalHint: 'Mostrar la respuesta original del modelo', translating: 'Traduciendo…', failed: 'Error de traducción, haz clic para reintentar', viewOriginal: 'Ver original', viewSent: 'Ver texto enviado', viewOriginalHint: 'Mostrar el texto que escribiste', viewSentHint: 'Mostrar el texto enviado al modelo', inputFailed: '⚠ Error de traducción: el modelo recibió tu texto original' },
-      fr: { showTranslation: 'Voir la traduction', showOriginal: 'Voir l\'original', showTranslationHint: 'Remplacer cette réponse par la traduction DeepSeek', showOriginalHint: 'Afficher la réponse originale du modèle', translating: 'Traduction…', failed: 'Échec de la traduction, cliquez pour réessayer', viewOriginal: 'Voir l\'original', viewSent: 'Voir le texte envoyé', viewOriginalHint: 'Afficher le texte saisi', viewSentHint: 'Afficher le texte envoyé au modèle', inputFailed: '⚠ Échec de la traduction : le modèle a reçu votre texte original' },
-      de: { showTranslation: 'Übersetzung anzeigen', showOriginal: 'Original anzeigen', showTranslationHint: 'Diese Antwort durch die DeepSeek-Übersetzung ersetzen', showOriginalHint: 'Originalantwort des Modells anzeigen', translating: 'Wird übersetzt…', failed: 'Übersetzung fehlgeschlagen, zum Wiederholen klicken', viewOriginal: 'Original anzeigen', viewSent: 'Gesendeten Text anzeigen', viewOriginalHint: 'Deinen eingegebenen Text anzeigen', viewSentHint: 'An das Modell gesendeten Text anzeigen', inputFailed: '⚠ Übersetzung fehlgeschlagen: Das Modell hat deinen Originaltext erhalten' },
-      ru: { showTranslation: 'Показать перевод', showOriginal: 'Показать оригинал', showTranslationHint: 'Заменить этот ответ переводом DeepSeek', showOriginalHint: 'Показать исходный ответ модели', translating: 'Перевод…', failed: 'Ошибка перевода, нажмите, чтобы повторить', viewOriginal: 'Показать оригинал', viewSent: 'Показать отправленный текст', viewOriginalHint: 'Показать введённый вами текст', viewSentHint: 'Показать текст, отправленный модели', inputFailed: '⚠ Ошибка перевода: модель получила ваш исходный текст' },
-      pt: { showTranslation: 'Ver tradução', showOriginal: 'Ver original', showTranslationHint: 'Substituir esta resposta pela tradução do DeepSeek', showOriginalHint: 'Mostrar a resposta original do modelo', translating: 'Traduzindo…', failed: 'Falha na tradução, clique para tentar novamente', viewOriginal: 'Ver original', viewSent: 'Ver texto enviado', viewOriginalHint: 'Mostrar o texto que você digitou', viewSentHint: 'Mostrar o texto enviado ao modelo', inputFailed: '⚠ Falha na tradução: o modelo recebeu seu texto original' },
+      ja: { showTranslation: '翻訳を表示', showOriginal: '原文を表示', showTranslationHint: 'この回答を DeepSeek の翻訳に置き換えます', showOriginalHint: 'モデルの元の回答を表示します', translating: '翻訳中…', failed: '翻訳に失敗しました。クリックで再試行', viewOriginal: '原文を表示', viewSent: '送信内容を表示', viewOriginalHint: '入力した原文を表示します', viewSentHint: 'モデルに送信したテキストを表示します', inputFailed: '⚠ 翻訳に失敗しました。モデルには原文が送信されました', holdFailed: '⚠ 翻訳に失敗しました。メッセージは送信されていません', holdRetry: '再試行', holdRetrying: '再試行中…', holdRetryFailed: '再試行に失敗しました：{error}', holdSendOriginal: '原文のまま送信', holdEdit: '入力欄に戻す' },
+      es: { showTranslation: 'Ver traducción', showOriginal: 'Ver original', showTranslationHint: 'Sustituir esta respuesta por la traducción de DeepSeek', showOriginalHint: 'Mostrar la respuesta original del modelo', translating: 'Traduciendo…', failed: 'Error de traducción, haz clic para reintentar', viewOriginal: 'Ver original', viewSent: 'Ver texto enviado', viewOriginalHint: 'Mostrar el texto que escribiste', viewSentHint: 'Mostrar el texto enviado al modelo', inputFailed: '⚠ Error de traducción: el modelo recibió tu texto original', holdFailed: '⚠ Error de traducción: el mensaje no se envió', holdRetry: 'Reintentar', holdRetrying: 'Reintentando…', holdRetryFailed: 'Error al reintentar: {error}', holdSendOriginal: 'Enviar el original de todos modos', holdEdit: 'Devolver al cuadro de texto' },
+      fr: { showTranslation: 'Voir la traduction', showOriginal: 'Voir l\'original', showTranslationHint: 'Remplacer cette réponse par la traduction DeepSeek', showOriginalHint: 'Afficher la réponse originale du modèle', translating: 'Traduction…', failed: 'Échec de la traduction, cliquez pour réessayer', viewOriginal: 'Voir l\'original', viewSent: 'Voir le texte envoyé', viewOriginalHint: 'Afficher le texte saisi', viewSentHint: 'Afficher le texte envoyé au modèle', inputFailed: '⚠ Échec de la traduction : le modèle a reçu votre texte original', holdFailed: '⚠ Échec de la traduction : le message n’a pas été envoyé', holdRetry: 'Réessayer', holdRetrying: 'Nouvelle tentative…', holdRetryFailed: 'Échec de la nouvelle tentative : {error}', holdSendOriginal: 'Envoyer l’original quand même', holdEdit: 'Remettre dans le champ de saisie' },
+      de: { showTranslation: 'Übersetzung anzeigen', showOriginal: 'Original anzeigen', showTranslationHint: 'Diese Antwort durch die DeepSeek-Übersetzung ersetzen', showOriginalHint: 'Originalantwort des Modells anzeigen', translating: 'Wird übersetzt…', failed: 'Übersetzung fehlgeschlagen, zum Wiederholen klicken', viewOriginal: 'Original anzeigen', viewSent: 'Gesendeten Text anzeigen', viewOriginalHint: 'Deinen eingegebenen Text anzeigen', viewSentHint: 'An das Modell gesendeten Text anzeigen', inputFailed: '⚠ Übersetzung fehlgeschlagen: Das Modell hat deinen Originaltext erhalten', holdFailed: '⚠ Übersetzung fehlgeschlagen: Die Nachricht wurde nicht gesendet', holdRetry: 'Erneut versuchen', holdRetrying: 'Wird erneut versucht…', holdRetryFailed: 'Erneuter Versuch fehlgeschlagen: {error}', holdSendOriginal: 'Original trotzdem senden', holdEdit: 'Zurück ins Eingabefeld' },
+      ru: { showTranslation: 'Показать перевод', showOriginal: 'Показать оригинал', showTranslationHint: 'Заменить этот ответ переводом DeepSeek', showOriginalHint: 'Показать исходный ответ модели', translating: 'Перевод…', failed: 'Ошибка перевода, нажмите, чтобы повторить', viewOriginal: 'Показать оригинал', viewSent: 'Показать отправленный текст', viewOriginalHint: 'Показать введённый вами текст', viewSentHint: 'Показать текст, отправленный модели', inputFailed: '⚠ Ошибка перевода: модель получила ваш исходный текст', holdFailed: '⚠ Ошибка перевода: сообщение не отправлено', holdRetry: 'Повторить', holdRetrying: 'Повторная попытка…', holdRetryFailed: 'Не удалось повторить: {error}', holdSendOriginal: 'Всё равно отправить оригинал', holdEdit: 'Вернуть в поле ввода' },
+      pt: { showTranslation: 'Ver tradução', showOriginal: 'Ver original', showTranslationHint: 'Substituir esta resposta pela tradução do DeepSeek', showOriginalHint: 'Mostrar a resposta original do modelo', translating: 'Traduzindo…', failed: 'Falha na tradução, clique para tentar novamente', viewOriginal: 'Ver original', viewSent: 'Ver texto enviado', viewOriginalHint: 'Mostrar o texto que você digitou', viewSentHint: 'Mostrar o texto enviado ao modelo', inputFailed: '⚠ Falha na tradução: o modelo recebeu seu texto original', holdFailed: '⚠ Falha na tradução: a mensagem não foi enviada', holdRetry: 'Tentar novamente', holdRetrying: 'Tentando novamente…', holdRetryFailed: 'Falha ao tentar novamente: {error}', holdSendOriginal: 'Enviar o original mesmo assim', holdEdit: 'Devolver à caixa de texto' },
     };
     const settingsLabels = Object.fromEntries(Object.entries(en).filter(([key]) => key.startsWith('settings.')));
 
@@ -606,6 +626,7 @@ window.__ModuleLoader__.load({
     })();
     const draftOf = (value) => ({
       mode: value.mode ?? 'auto',
+      onTranslationFailure: value.onTranslationFailure ?? 'fallback',
       userLanguage: value.userLanguage,
       translationModel: value.translationModel ?? null,
       rules: value.rules.map((rule) => ({ ...rule, id: nextRowId() })),
@@ -653,6 +674,71 @@ window.__ModuleLoader__.load({
       return t('settings.testNone');
     }
 
+    // ---- Held message banner above the composer ---------------------------------------
+    // Hold mode parks a failed prompt on the Host; this banner is the only place
+    // the user can retry, send the original, or take the text back.
+    function HoldBanner({ sessionId, t, inputActions }) {
+      const [hold, setHold] = React.useState(null);
+      const [busy, setBusy] = React.useState(false);
+      const [error, setError] = React.useState(undefined);
+      React.useEffect(() => {
+        if (typeof sessionId !== 'string' || sessionId === '') return undefined;
+        let alive = true;
+        const refresh = () => {
+          if (document.visibilityState === 'hidden') return;
+          fetch(api(`hold?sessionId=${encodeURIComponent(sessionId)}`), { credentials: 'same-origin' })
+            .then((response) => (response.ok ? response.json() : { hold: null }))
+            .then((value) => {
+              if (alive) setHold(value.hold ?? null);
+            })
+            .catch(() => {});
+        };
+        refresh();
+        const timer = setInterval(refresh, 2000);
+        return () => {
+          alive = false;
+          clearInterval(timer);
+        };
+      }, [sessionId]);
+      if (hold === null || typeof sessionId !== 'string') return null;
+      const resend = (body, done) => {
+        setBusy(true);
+        setError(undefined);
+        postJson('hold/resend', body).then(async (response) => {
+          const value = await response.json().catch(() => ({}));
+          if (response.ok) {
+            done();
+            return;
+          }
+          if (value.hold !== undefined) setHold(value.hold);
+          throw new Error(value.error || value.hold?.error?.message || `HTTP ${response.status}`);
+        }).catch((reason) => setError(reason.message)).finally(() => setBusy(false));
+      };
+      const retry = () => resend({ sessionId }, () => setHold(null));
+      const sendOriginal = () => resend({ sessionId, sendOriginal: true }, () => setHold(null));
+      const edit = () => {
+        inputActions?.setDraft(hold.text);
+        postJson('hold/release', { sessionId }).then(() => setHold(null)).catch(() => setHold(null));
+      };
+      return h('div', {
+        role: 'status',
+        'data-language-bridge-hold': '',
+        style: { width: '100%', boxSizing: 'border-box', padding: '8px 10px', marginBottom: 6, border: `1px solid ${WARNING_COLOR}`, borderRadius: 8, background: 'rgba(217, 119, 6, 0.08)', fontSize: 12, display: 'flex', flexDirection: 'column', gap: 6 },
+      },
+      h('div', { style: { color: WARNING_COLOR } }, t('holdFailed')),
+      hold.text ? h('div', {
+        style: { opacity: 0.65, whiteSpace: 'pre-wrap', wordBreak: 'break-word', maxHeight: 72, overflow: 'hidden' },
+      }, hold.text.length > 180 ? `${hold.text.slice(0, 180)}…` : hold.text) : null,
+      hold.error?.message ? h('div', { style: { opacity: 0.75, wordBreak: 'break-word' } }, hold.error.message) : null,
+      error !== undefined
+        ? h('div', { role: 'alert', style: { color: WARNING_COLOR, wordBreak: 'break-word' } }, t('holdRetryFailed', { error }))
+        : null,
+      h('div', { style: { display: 'flex', gap: 6, flexWrap: 'wrap' } },
+        h('button', { type: 'button', style: buttonStyle, disabled: busy, 'data-language-bridge-hold-action': 'retry', onClick: retry }, busy ? t('holdRetrying') : t('holdRetry')),
+        h('button', { type: 'button', style: buttonStyle, disabled: busy, 'data-language-bridge-hold-action': 'original', onClick: sendOriginal }, t('holdSendOriginal')),
+        h('button', { type: 'button', style: buttonStyle, disabled: busy, 'data-language-bridge-hold-action': 'edit', onClick: edit }, t('holdEdit'))));
+    }
+
     function createSettingsView(ctx) {
       const useLocale = () => React.useSyncExternalStore((listener) => ctx.locale.subscribe(listener), () => ctx.locale.getSnapshot().active);
       return function BridgeSettings(props) {
@@ -686,12 +772,14 @@ window.__ModuleLoader__.load({
       const errors = draftErrors(draft);
       const accepted = JSON.stringify({
         mode: settings.mode ?? 'auto',
+        onTranslationFailure: settings.onTranslationFailure ?? 'fallback',
         userLanguage: settings.userLanguage,
         translationModel: settings.translationModel ?? null,
         rules: settings.rules,
       });
       const current = () => JSON.stringify({
         mode: draft.mode,
+        onTranslationFailure: draft.onTranslationFailure,
         userLanguage: draft.userLanguage,
         translationModel: draft.translationModel ?? null,
         rules: draft.rules.map(({ match, language }) => ({ match, language })),
@@ -720,6 +808,7 @@ window.__ModuleLoader__.load({
         setStatus(null);
         const body = {
           mode: draft.mode,
+          onTranslationFailure: draft.onTranslationFailure,
           userLanguage: draft.userLanguage.trim(),
           translationModel: draft.translationModel ?? null,
           rules: draft.rules.map(({ match, language }) => ({ match: match.trim(), language: language.trim() })),
@@ -768,6 +857,21 @@ window.__ModuleLoader__.load({
           h('option', { value: 'auto' }, t('settings.modeAuto')),
           h('option', { value: 'manual' }, t('settings.modeManual'))),
           h('p', { style: hintStyle }, t('settings.modeHint'))),
+        h('section', null,
+          h('h4', { style: { margin: '0 0 6px', fontSize: 13 } }, t('settings.failure')),
+          h('select', {
+            'data-language-bridge-field': 'onTranslationFailure',
+            'aria-label': t('settings.failure'),
+            style: { ...fieldStyle, maxWidth: 420 },
+            value: draft.onTranslationFailure,
+            onChange: (event) => {
+              setStatus(null);
+              setDraft({ ...draft, onTranslationFailure: event.target.value });
+            },
+          },
+          h('option', { value: 'fallback' }, t('settings.failureFallback')),
+          h('option', { value: 'hold' }, t('settings.failureHold'))),
+          h('p', { style: hintStyle }, t('settings.failureHint'))),
         h('section', null,
           h('h4', { style: { margin: '0 0 6px', fontSize: 13 } }, t('settings.userLanguage')),
           h('input', {
@@ -966,6 +1070,12 @@ window.__ModuleLoader__.load({
           order: 5,
           locale: NS,
         }, InputTranslationToggle));
+        ctx.slots.inject('conversation.input.dock', () => ctx.slots.register({
+          name: 'conversation.input.dock',
+          id: 'language-bridge-hold',
+          order: 5,
+          locale: NS,
+        }, HoldBanner));
       },
     };
   },

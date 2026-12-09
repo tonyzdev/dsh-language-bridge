@@ -81,6 +81,15 @@ export function normalizeMode(input) {
   return input === 'auto' || input === 'manual' ? input : undefined
 }
 
+/**
+ * What a failed prompt translation does: `fallback` sends the original text,
+ * `hold` keeps it for an explicit retry. Invalid values are rejected on save
+ * and ignored on read.
+ */
+export function normalizeFailureMode(input) {
+  return input === 'fallback' || input === 'hold' ? input : undefined
+}
+
 /** `auto` or a canonical tag; undefined when invalid. */
 export function validateUserLanguage(input) {
   if (typeof input === 'string' && input.trim().toLowerCase() === 'auto') return 'auto'
@@ -137,11 +146,16 @@ export function resolveSettings(config = {}, saved = {}) {
     ? normalizeTranslationModel(saved.translationModel)
     : normalizeTranslationModel(config.translationModel)
   const mode = normalizeMode(saved.mode) ?? normalizeMode(config.mode) ?? 'auto'
+  // The default stays backward compatible; the GUI switch opts into holding.
+  const onTranslationFailure = normalizeFailureMode(saved.onTranslationFailure)
+    ?? normalizeFailureMode(config.onTranslationFailure)
+    ?? 'fallback'
   return {
     rules,
     userLanguage,
     mode,
     translationModel,
+    onTranslationFailure,
     uiLocale: typeof saved.uiLocale === 'string' ? saved.uiLocale : undefined,
     issues,
   }

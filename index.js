@@ -5,22 +5,28 @@
  *   user-authored text is translated into that model's working language before it
  *   enters the step. Manual mode does this only while the Session's composer switch
  *   is on, so the durable `user/message` and the model input stay in that language.
+ *   Transient failures are retried with growing waits; `onTranslationFailure` then
+ *   decides whether the step enters with the original text and a warning (`fallback`)
+ *   or is rejected while the message waits in `holds` for a composer retry (`hold`).
  * - system prompt section: asks bridged models to reason and reply in their working language.
  * - `POST /api/language-bridge/translate`: the browser half asks for the translation of one
  *   completed Turn into the user's language. The automatic route uses DeepSeek Flash through
  *   the translator service; a selected model uses `ctx.llm` directly.
- * - `/api/language-bridge/settings`, `/models`, `/input-intent` and `/locale`: the GUI
- *   settings page, selectable translation models, the manual-mode input switch, and the
- *   UI locale that `auto` follows. Saved settings apply from the next step, without a restart.
+ * - `/api/language-bridge/settings`, `/models`, `/input-intent`, `/hold*` and `/locale`: the
+ *   GUI settings page, selectable translation models, the manual-mode input switch, held
+ *   prompts and their retry/release, and the UI locale that `auto` follows. Saved settings
+ *   apply from the next step, without a restart.
  */
+import { randomUUID } from 'node:crypto'
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { needsTranslation } from './detect.js'
 import { translateProtected } from './protect.js'
 import {
-  compileRules, effectiveUserLanguage, fromUiLocale, modelLanguage, normalizeMode, normalizeTranslationModel,
-  resolveSettings, sameLanguage, validateRules, validateUserLanguage, workingLanguageRule,
+  compileRules, effectiveUserLanguage, fromUiLocale, modelLanguage, normalizeFailureMode, normalizeMode,
+  normalizeTranslationModel, resolveSettings, sameLanguage, validateRules, validateUserLanguage,
+  workingLanguageRule,
 } from './rules.js'
 import { translationCacheKey, translationPrompt } from './translate.js'
 
@@ -33,6 +39,9 @@ const MODEL_TTL_MS = 60_000
 const TRANSLATION_MAX_TOKENS = 8192
 const TRANSLATION_TIMEOUT_MS = 60_000
 const TRANSLATION_CACHE_LIMIT = 256
+// One input translation retries transient failures before the plugin reports
+// them. Delays grow so a rate limit or a cold route has time to recover.
+const TRANSLATION_RETRY_DELAYS_MS = [500, 1_500, 4_000]
 // Before the Harness's environment-bearing prompt suffix (10000), so it stays in the reusable prefix.
 const PROMPT_ORDER = 9900
 
@@ -44,6 +53,9 @@ export function apply(ctx, config = {}) {
     translateInput: config.translateInput !== false,
     translateOutput: config.translateOutput !== false,
     stateFile: typeof config.stateFile === 'string' && config.stateFile !== '' ? config.stateFile : defaultStateFile(),
+    retryDelays: Array.isArray(config.retryDelays) && config.retryDelays.every((ms) => typeof ms === 'number' && ms >= 0)
+      ? config.retryDelays.slice(0, 5)
+      : TRANSLATION_RETRY_DELAYS_MS,
   }
   const logger = ctx.logger ?? console
 
@@ -73,6 +85,40 @@ export function apply(ctx, config = {}) {
   }
 
   const userLanguage = () => effectiveUserLanguage(settings.userLanguage, settings.uiLocale)
+
+  /** Resolve after `ms`, or reject with the signal's reason as soon as it aborts. */
+  function delay(ms, signal) {
+    return new Promise((resolve, reject) => {
+      const aborted = () => signal?.reason ?? new DOMException('Aborted', 'AbortError')
+      if (signal?.aborted) {
+        reject(aborted())
+        return
+      }
+      const onAbort = () => {
+        clearTimeout(timer)
+        reject(aborted())
+      }
+      const timer = setTimeout(() => {
+        signal?.removeEventListener?.('abort', onAbort)
+        resolve()
+      }, ms)
+      signal?.addEventListener?.('abort', onAbort, { once: true })
+    })
+  }
+
+  /** One translation attempt per element of `options.retryDelays`, then the last error. */
+  async function withRetry(operation, signal) {
+    for (let attempt = 0; ; attempt += 1) {
+      try {
+        return await operation()
+      } catch (error) {
+        const wait = options.retryDelays[attempt]
+        if (signal?.aborted || wait === undefined) throw error
+        logger.warn?.(`language-bridge: translation attempt ${attempt + 1} failed, retrying in ${wait}ms: ${error?.message ?? error}`)
+        await delay(wait, signal)
+      }
+    }
+  }
 
   // Selected-model translations are cached in Host memory. The translator keeps
   // its DeepSeek results in the Session, but an arbitrary route has no such
@@ -152,9 +198,17 @@ export function apply(ctx, config = {}) {
     else inputIntents.delete(sessionId)
     return translate
   }
+  // In hold mode a failed prompt translation parks the message here until the
+  // user retries from the composer. Host memory only: nothing was sent, so a
+  // restart can drop it without losing server state.
+  const holds = new Map()
+  // One-shot permission to send the next user message untranslated.
+  const skipOnce = new Set()
   ctx.on('session/disposed', (session) => {
     routes.delete(session.id)
     inputIntents.delete(session.id)
+    holds.delete(session.id)
+    skipOnce.delete(session.id)
   })
 
   function routeOfAgent(agent) {
@@ -257,13 +311,28 @@ export function apply(ctx, config = {}) {
     }
   }
 
-  const translateText = (sessionId, text, target, source, signal) => translateProtected(text, {
-    max: Math.max(200, (ctx.translator.maxTextChars ?? 4000) - 100),
-    wanted: (body) => needsTranslation(body, { target, source }),
-    translate: (body) => translateChunk(sessionId, body, target, source, signal),
-  })
+  /** One prompt translation with the increasing-wait retry policy applied. */
+  const translateOnce = (sessionId, text, target, source, signal) => withRetry(
+    () => translateProtected(text, {
+      max: Math.max(200, (ctx.translator.maxTextChars ?? 4000) - 100),
+      wanted: (body) => needsTranslation(body, { target, source }),
+      translate: (body) => translateChunk(sessionId, body, target, source, signal),
+    }),
+    signal,
+  )
 
-  async function translateUserMessage(sessionId, message, target, source, signal) {
+  const blockFailure = (error, index) => Object.assign(
+    new Error(String(error?.message ?? error)),
+    { code: error?.code, blockIndex: index, cause: error },
+  )
+
+  /**
+   * Translate one user message. Strict by default: any block that needs
+   * translating and cannot be throws, so pre-step can refuse the step. With
+   * `fallback` it keeps the original block and records a warning instead,
+   * which is the pre-hold behavior.
+   */
+  async function translateUserMessage(sessionId, message, target, source, signal, { fallback = false } = {}) {
     const content = []
     // Originals ride on the model-invisible message source so the GUI can show them.
     const originals = []
@@ -275,15 +344,18 @@ export function apply(ctx, config = {}) {
       }
       let translated
       try {
-        translated = await translateText(sessionId, block.text, target, source, signal)
-        if (translated === undefined || translated.trim() === '') warnings.push({ index, code: 'protected-spans-changed' })
+        translated = await translateOnce(sessionId, block.text, target, source, signal)
+        if (translated === undefined || translated.trim() === '') {
+          throw Object.assign(new Error('translation changed code or links'), { code: 'protected-spans-changed' })
+        }
       } catch (error) {
         if (signal.aborted) throw error
+        if (!fallback) throw blockFailure(error, index)
         warnings.push({ index, code: error?.code ?? 'translation-failed' })
         logger.warn?.(`language-bridge: prompt translation failed, sending the original: ${error?.message ?? error}`)
       }
       // A false positive from detection comes back unchanged: nothing to show or toggle.
-      if (translated === undefined || translated.trim() === '' || translated.trim() === block.text.trim()) {
+      if (translated === undefined || translated.trim() === block.text.trim()) {
         content.push(block)
         continue
       }
@@ -293,6 +365,39 @@ export function apply(ctx, config = {}) {
     if (originals.length === 0 && warnings.length === 0) return message
     return { ...message, content, source: { ...message.source, languageBridge: { version: 2, targetLanguage: target, originals, warnings } } }
   }
+
+  /** Mark a message the user chose to send untranslated so the GUI still shows the notice. */
+  function markUntranslated(message, target, source) {
+    const warnings = message.content
+      .map((block, index) => (block?.type === 'text' && needsTranslation(block.text, { target, source })
+        ? { index, code: 'translation-skipped' }
+        : undefined))
+      .filter((warning) => warning !== undefined)
+    if (warnings.length === 0) return message
+    return { ...message, source: { ...message.source, languageBridge: { version: 2, targetLanguage: target, originals: [], warnings } } }
+  }
+
+  function describeFailure(error) {
+    return {
+      code: error?.code ?? 'translation-failed',
+      message: String(error?.message ?? error),
+      ...typeof error?.blockIndex === 'number' ? { blockIndex: error.blockIndex } : {},
+    }
+  }
+
+  /** What the composer banner needs; the held content itself stays on the Host. */
+  const holdView = (hold) => ({
+    turn: hold.turn,
+    targetLanguage: hold.target,
+    text: hold.messages
+      .flatMap((message) => message.content.filter((block) => block?.type === 'text').map((block) => block.text))
+      .join('\n\n'),
+    error: hold.error,
+    at: hold.at,
+  })
+
+  /** The original identity belonged to an inbox row that was discarded; send it as a new message. */
+  const reissue = (message) => ({ ...message, id: randomUUID(), source: { kind: 'user' } })
 
   ctx.on('agent/pre-step', async (payload, next) => {
     const decision = await next()
@@ -304,19 +409,53 @@ export function apply(ctx, config = {}) {
       const hasUserMessage = decision.messages.some((message) => message.role === 'user' && message.source?.kind === 'user')
       if (!hasUserMessage || !inputIntentOf(agent.id)) return decision
     }
+    const authored = decision.messages.filter((message) =>
+      message.role === 'user' && message.source?.kind === 'user' && Array.isArray(message.content))
+    if (authored.length === 0) return decision
+    // Consume the one-shot choice before any early return so it cannot leak to
+    // an unrelated later message.
+    const sendOriginal = skipOnce.delete(agent.id)
     const target = bridgeLanguage(payload.modelSelection?.model ?? routeOfAgent(agent)?.model)
-    if (target === undefined) return decision
-    const source = userLanguage()
-    let changed = false
-    const messages = []
-    for (const message of decision.messages) {
-      const replacement = message.role === 'user' && message.source?.kind === 'user' && Array.isArray(message.content)
-        ? await translateUserMessage(agent.id, message, target, source, signal)
-        : message
-      if (replacement !== message) changed = true
-      messages.push(replacement)
+    if (target === undefined) {
+      // No longer bridged: nothing to translate, and any old hold is moot.
+      holds.delete(agent.id)
+      return decision
     }
-    return changed ? { ...decision, messages } : decision
+    const source = userLanguage()
+    if (sendOriginal) {
+      // The user chose to send the original; keep the text and let the GUI say so.
+      return {
+        ...decision,
+        messages: decision.messages.map((message) =>
+          authored.includes(message) ? markUntranslated(message, target, source) : message),
+      }
+    }
+    const fallback = settings.onTranslationFailure !== 'hold'
+    try {
+      const messages = []
+      for (const message of decision.messages) {
+        messages.push(authored.includes(message)
+          ? await translateUserMessage(agent.id, message, target, source, signal, { fallback })
+          : message)
+      }
+      holds.delete(agent.id)
+      return messages.some((message, index) => message !== decision.messages[index])
+        ? { ...decision, messages }
+        : decision
+    } catch (error) {
+      if (signal.aborted) throw error
+      holds.set(agent.id, {
+        // Pre-step rejects every claimed message, so hold them all for the retry.
+        messages: authored,
+        turn: payload.turn,
+        target,
+        sourceLanguage: source,
+        error: describeFailure(error),
+        at: Date.now(),
+      })
+      logger.warn?.(`language-bridge: prompt translation failed; holding the message: ${error?.message ?? error}`)
+      return { kind: 'reject' }
+    }
   })
 
   const reply = (status, value) => new Response(JSON.stringify(value), {
@@ -339,6 +478,7 @@ export function apply(ctx, config = {}) {
 
   const settingsView = () => ({
     mode: settings.mode,
+    onTranslationFailure: settings.onTranslationFailure,
     rules: settings.rules,
     userLanguage: settings.userLanguage,
     resolvedUserLanguage: userLanguage() ?? null,
@@ -406,6 +546,11 @@ export function apply(ctx, config = {}) {
         if (mode === undefined) errors.push({ index: -1, field: 'mode', code: 'invalid-mode' })
         else patch.mode = mode
       }
+      if (Object.prototype.hasOwnProperty.call(body ?? {}, 'onTranslationFailure')) {
+        const failure = normalizeFailureMode(body.onTranslationFailure)
+        if (failure === undefined) errors.push({ index: -1, field: 'onTranslationFailure', code: 'invalid-failure-mode' })
+        else patch.onTranslationFailure = failure
+      }
       if (Object.prototype.hasOwnProperty.call(body ?? {}, 'translationModel')) {
         const selected = normalizeTranslationModel(body.translationModel)
         if (body.translationModel !== null && selected === undefined) {
@@ -472,7 +617,7 @@ export function apply(ctx, config = {}) {
         const source = candidates.map(bridgeLanguage).find((language) => language !== undefined)
         if (source === undefined) return reply(200, { skipped: 'not-bridged' })
         if (!needsTranslation(text, { target, source })) return reply(200, { skipped: 'already-translated' })
-        const translated = await translateText(sessionId, text, target, source, request.signal)
+        const translated = await translateOnce(sessionId, text, target, source, request.signal)
         if (translated === undefined) return reply(502, { error: 'translation changed code or links' })
         if (translated.trim() === text.trim()) return reply(200, { skipped: 'already-translated' })
         return reply(200, { text: translated })
@@ -480,6 +625,103 @@ export function apply(ctx, config = {}) {
         logger.warn?.(`language-bridge: reply translation failed: ${error?.message ?? error}`)
         return reply(502, { error: error?.code ?? error?.message ?? 'translation failed' })
       }
+    },
+  })
+
+  ctx.connection.fetch.register({
+    path: `${API}/hold`,
+    methods: ['GET'],
+    requestBody: 'buffered',
+    fetch: async (request) => {
+      const sessionId = new URL(request.url).searchParams.get('sessionId')
+      if (sessionId === null || sessionId === '') return reply(400, { error: 'sessionId is required' })
+      const hold = holds.get(sessionId)
+      return reply(200, { hold: hold === undefined ? null : holdView(hold) })
+    },
+  })
+
+  ctx.connection.fetch.register({
+    path: `${API}/hold/resend`,
+    methods: ['POST'],
+    requestBody: 'buffered',
+    fetch: async (request) => {
+      let body
+      try {
+        body = await request.json()
+      } catch {
+        return reply(400, { error: 'invalid JSON body' })
+      }
+      const { sessionId, sendOriginal } = body ?? {}
+      if (typeof sessionId !== 'string' || sessionId === '') return reply(400, { error: 'sessionId is required' })
+      const hold = holds.get(sessionId)
+      if (hold === undefined) return reply(409, { error: 'nothing is held for this session' })
+      const agent = ctx.get('agents')?.get(sessionId)
+      if (agent === undefined) return reply(409, { error: 'session is not live' })
+      // Claim the hold before any await so a double click cannot send twice.
+      holds.delete(sessionId)
+      const send = () => {
+        try {
+          for (const message of hold.messages) agent.followup(reissue(message))
+        } catch (error) {
+          holds.set(sessionId, hold)
+          throw error
+        }
+      }
+      if (sendOriginal === true) {
+        skipOnce.add(sessionId)
+        try {
+          send()
+        } catch (error) {
+          skipOnce.delete(sessionId)
+          return reply(409, { error: String(error?.message ?? error) })
+        }
+        return reply(202, { accepted: true, untranslated: true })
+      }
+      const target = bridgeLanguage(await modelOfSession(sessionId))
+      if (target !== undefined) {
+        // Retry strictly here so the banner can report the result immediately;
+        // the successful chunks are cached and reused when pre-step runs again.
+        const source = userLanguage()
+        try {
+          for (const message of hold.messages) {
+            await translateUserMessage(sessionId, message, target, source, request.signal)
+          }
+        } catch (error) {
+          if (request.signal?.aborted) {
+            // The browser gave up on the click; keep the message and its first error.
+            holds.set(sessionId, hold)
+            return reply(499, { error: 'request aborted' })
+          }
+          hold.error = describeFailure(error)
+          hold.at = Date.now()
+          holds.set(sessionId, hold)
+          logger.warn?.(`language-bridge: retry translation failed: ${error?.message ?? error}`)
+          return reply(502, { hold: holdView(hold) })
+        }
+      }
+      try {
+        send()
+      } catch (error) {
+        return reply(409, { error: String(error?.message ?? error) })
+      }
+      return reply(202, { accepted: true })
+    },
+  })
+
+  ctx.connection.fetch.register({
+    path: `${API}/hold/release`,
+    methods: ['POST'],
+    requestBody: 'buffered',
+    fetch: async (request) => {
+      let body
+      try {
+        body = await request.json()
+      } catch {
+        return reply(400, { error: 'invalid JSON body' })
+      }
+      const { sessionId } = body ?? {}
+      if (typeof sessionId !== 'string' || sessionId === '') return reply(400, { error: 'sessionId is required' })
+      return reply(200, { released: holds.delete(sessionId) })
     },
   })
 }

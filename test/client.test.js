@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-test('the client half registers its bundle settings page', async () => {
+test('the client half registers its settings page, composer switch and hold banner', async () => {
   const registrations = []
+  const locales = []
   let loaded
   const previous = {
     window: globalThis.window,
@@ -25,7 +26,7 @@ test('the client half registers its bundle settings page', async () => {
   globalThis.fetch = async (input) => {
     const path = String(input)
     const value = path.endsWith('/settings')
-      ? { rules: [], userLanguage: 'auto', resolvedUserLanguage: 'en', translationModel: null }
+      ? { rules: [], userLanguage: 'auto', resolvedUserLanguage: 'en', translationModel: null, mode: 'auto', onTranslationFailure: 'fallback' }
       : { models: [] }
     return { ok: true, json: async () => value }
   }
@@ -50,15 +51,18 @@ test('the client half registers its bundle settings page', async () => {
         return () => dispose?.()
       },
       locale: {
-        register: () => () => {},
+        register: (namespace, locale, messages) => {
+          locales.push({ namespace, locale, messages });
+          return () => {};
+        },
         subscribe: () => () => {},
         getSnapshot: () => ({ active: 'en' }),
         bind: () => (key) => key,
       },
       slots: {
         inject: (_name, callback) => callback(),
-        register: (options) => {
-          registrations.push(options)
+        register: (options, component) => {
+          registrations.push({ ...options, component })
           return () => {}
         },
       },
@@ -66,6 +70,20 @@ test('the client half registers its bundle settings page', async () => {
     plugin.apply(ctx)
     assert.ok(registrations.some((entry) => entry.name === 'plugins.bundle.config' && entry.key === 'dsh-language-bridge'))
     assert.ok(registrations.some((entry) => entry.name === 'conversation.input.left' && entry.id === 'language-bridge-input'))
+    const banner = registrations.find((entry) => entry.name === 'conversation.input.dock')
+    assert.equal(banner?.id, 'language-bridge-hold')
+    // Without a held message the banner renders nothing; this exercises the hook
+    // order and the first fetch without a DOM.
+    assert.equal(banner.component({ sessionId: 'session-1', t: (key) => key }), null)
+    for (const locale of ['en', 'zh']) {
+      const messages = locales.find((entry) => entry.locale === locale)?.messages ?? {};
+      for (const key of ['holdFailed', 'holdRetry', 'holdRetrying', 'holdRetryFailed', 'holdSendOriginal', 'holdEdit']) {
+        assert.equal(typeof messages[key], 'string', `${locale} ${key}`)
+      }
+      for (const key of ['settings.failure', 'settings.failureFallback', 'settings.failureHold', 'settings.failureHint']) {
+        assert.equal(typeof messages[key], 'string', `${locale} ${key}`)
+      }
+    }
     // Let the initial settings fetch and the locale report settle before the
     // fake document and fetch are removed.
     await new Promise((resolve) => setImmediate(resolve))

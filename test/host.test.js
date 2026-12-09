@@ -12,17 +12,28 @@ function host({
   ],
   streamText = '你好',
   mode = 'auto',
+  failures = 0,
+  retryDelays,
+  onTranslationFailure,
 } = {}) {
   const routes = new Map()
   const registrations = []
   const handlers = new Map()
   const calls = []
+  const followups = []
+  const registry = new Map([['session-1', {
+    id: 'session-1',
+    options: { model: 'claude' },
+    followup(message) { followups.push(message) },
+  }]])
   const ctx = {
     logger: { warn() {} },
     on(event, handler) {
       handlers.set(event, handler)
     },
-    get() { return undefined },
+    get(name) {
+      return name === 'agents' ? { get: (id) => registry.get(id) } : undefined
+    },
     systemPrompt: { section() {} },
     translator: {
       maxTextChars: 4000,
@@ -44,6 +55,10 @@ function host({
         return {
           config: resolved,
           stream: async function* () {
+            if (failures > 0) {
+              failures -= 1
+              throw new Error('translator unavailable')
+            }
             yield { type: 'text-delta', index: 0, text: streamText }
             yield { type: 'finish', reason: { kind: 'stop' } }
           },
@@ -66,9 +81,12 @@ function host({
     rules: [{ match: 'claude', language: 'en' }],
     translationModel: { provider: 'kxy', model: 'translator' },
     mode,
+    ...(retryDelays === undefined ? {} : { retryDelays }),
+    ...(onTranslationFailure === undefined ? {} : { onTranslationFailure }),
   })
   return {
     calls,
+    followups,
     dir,
     registrations,
     request: (path, body) => routes.get(path)(new Request(`http://local${path}`, {
@@ -240,6 +258,9 @@ test('every exact Fetch route declares a buffered body', () => {
   const app = host()
   try {
     assert.deepEqual(app.registrations.map((route) => route.path).sort(), [
+      '/api/language-bridge/hold',
+      '/api/language-bridge/hold/release',
+      '/api/language-bridge/hold/resend',
       '/api/language-bridge/input-intent',
       '/api/language-bridge/locale',
       '/api/language-bridge/models',
@@ -247,6 +268,156 @@ test('every exact Fetch route declares a buffered body', () => {
       '/api/language-bridge/translate',
     ])
     for (const route of app.registrations) assert.equal(route.requestBody, 'buffered', route.path)
+  } finally {
+    app.cleanup()
+  }
+})
+
+test('fallback mode, the default, sends the original and warns instead of holding', async () => {
+  const app = host({ retryDelays: [], failures: 1 })
+  try {
+    const result = await app.preStep(decision)
+    assert.equal(result.kind, 'enter')
+    assert.equal(result.messages[0].content[0].text, '你好')
+    assert.deepEqual(result.messages[0].source.languageBridge.warnings, [{ index: 0, code: 'translation-failed' }])
+    assert.equal(app.calls.length, 1)
+    assert.deepEqual(await (await app.get('/api/language-bridge/hold?sessionId=session-1')).json(), { hold: null })
+  } finally {
+    app.cleanup()
+  }
+})
+
+test('translation retries with the configured growing waits before giving up', async () => {
+  const app = host({ onTranslationFailure: 'hold', retryDelays: [0, 0], failures: 2, streamText: 'hello' })
+  try {
+    const result = await app.preStep(decision)
+    assert.equal(result.kind, 'enter')
+    assert.equal(result.messages[0].content[0].text, 'hello')
+    assert.equal(app.calls.length, 3)
+  } finally {
+    app.cleanup()
+  }
+})
+
+test('hold mode rejects the step and parks the message for a retry', async () => {
+  const app = host({ onTranslationFailure: 'hold', retryDelays: [], failures: 1 })
+  try {
+    assert.deepEqual(await app.preStep(decision), { kind: 'reject' })
+    assert.equal(app.calls.length, 1)
+
+    const view = await (await app.get('/api/language-bridge/hold?sessionId=session-1')).json()
+    assert.equal(view.hold.text, '你好')
+    assert.equal(view.hold.targetLanguage, 'en')
+    assert.equal(view.hold.error.code, 'translation-failed')
+    assert.equal(view.hold.error.message, 'translator unavailable')
+  } finally {
+    app.cleanup()
+  }
+})
+
+test('a retry translates again and requeues the original message', async () => {
+  const app = host({ onTranslationFailure: 'hold', retryDelays: [], failures: 1, streamText: 'hello' })
+  try {
+    assert.deepEqual(await app.preStep(decision), { kind: 'reject' })
+    const response = await app.request('/api/language-bridge/hold/resend', { sessionId: 'session-1' })
+    assert.equal(response.status, 202)
+    assert.deepEqual(await response.json(), { accepted: true })
+    assert.equal(app.followups.length, 1)
+
+    const [message] = app.followups
+    assert.equal(message.source.kind, 'user')
+    assert.equal(message.content[0].text, '你好')
+    assert.notEqual(message.id, decision.messages[0].id)
+    assert.equal(app.calls.length, 2)
+    assert.deepEqual(await (await app.get('/api/language-bridge/hold?sessionId=session-1')).json(), { hold: null })
+
+    // The requeued message goes through the normal step path; the warmed cache
+    // serves the retried fragment without paying twice.
+    const result = await app.preStep({ kind: 'enter', messages: app.followups })
+    assert.equal(result.kind, 'enter')
+    assert.equal(result.messages[0].content[0].text, 'hello')
+    assert.deepEqual(result.messages[0].source.languageBridge.originals, [{ index: 0, text: '你好' }])
+    assert.equal(app.calls.length, 2)
+  } finally {
+    app.cleanup()
+  }
+})
+
+test('a retry that fails again keeps the hold and reports the failure', async () => {
+  const app = host({ onTranslationFailure: 'hold', retryDelays: [], failures: 2 })
+  try {
+    assert.deepEqual(await app.preStep(decision), { kind: 'reject' })
+    const response = await app.request('/api/language-bridge/hold/resend', { sessionId: 'session-1' })
+    assert.equal(response.status, 502)
+    const body = await response.json()
+    assert.equal(body.hold.text, '你好')
+    assert.equal(body.hold.error.code, 'translation-failed')
+    assert.equal(app.followups.length, 0)
+    assert.equal(app.calls.length, 2)
+  } finally {
+    app.cleanup()
+  }
+})
+
+test('the user can choose to send the original instead of retrying', async () => {
+  const app = host({ onTranslationFailure: 'hold', retryDelays: [], failures: 1 })
+  try {
+    assert.deepEqual(await app.preStep(decision), { kind: 'reject' })
+    const response = await app.request('/api/language-bridge/hold/resend', { sessionId: 'session-1', sendOriginal: true })
+    assert.equal(response.status, 202)
+    assert.deepEqual(await response.json(), { accepted: true, untranslated: true })
+    assert.equal(app.followups.length, 1)
+
+    const result = await app.preStep({ kind: 'enter', messages: app.followups })
+    assert.equal(result.kind, 'enter')
+    assert.equal(result.messages[0].content[0].text, '你好')
+    assert.deepEqual(result.messages[0].source.languageBridge.warnings, [{ index: 0, code: 'translation-skipped' }])
+    assert.equal(app.calls.length, 1)
+  } finally {
+    app.cleanup()
+  }
+})
+
+test('releasing a hold drops it and invalid requests are refused', async () => {
+  const app = host({ onTranslationFailure: 'hold', retryDelays: [], failures: 1 })
+  try {
+    assert.equal((await app.get('/api/language-bridge/hold')).status, 400)
+    assert.equal((await app.request('/api/language-bridge/hold/resend', { sessionId: 'session-1' })).status, 409)
+    assert.equal((await app.request('/api/language-bridge/hold/release', { sessionId: 'session-1' })).status, 200)
+
+    assert.deepEqual(await app.preStep(decision), { kind: 'reject' })
+    const released = await app.request('/api/language-bridge/hold/release', { sessionId: 'session-1' })
+    assert.equal(released.status, 200)
+    assert.deepEqual(await released.json(), { released: true })
+    assert.deepEqual(await (await app.get('/api/language-bridge/hold?sessionId=session-1')).json(), { hold: null })
+    assert.equal((await app.request('/api/language-bridge/hold/resend', { sessionId: 'session-1' })).status, 409)
+  } finally {
+    app.cleanup()
+  }
+})
+
+test('saves the failure mode and rejects unknown values', async () => {
+  const app = host()
+  try {
+    const initial = await (await app.get('/api/language-bridge/settings')).json()
+    assert.equal(initial.onTranslationFailure, 'fallback')
+
+    const invalid = await app.request('/api/language-bridge/settings', {
+      onTranslationFailure: 'never',
+      userLanguage: 'auto',
+      rules: [],
+    })
+    assert.equal(invalid.status, 422)
+    assert.deepEqual((await invalid.json()).errors, [{ index: -1, field: 'onTranslationFailure', code: 'invalid-failure-mode' }])
+
+    const saved = await app.request('/api/language-bridge/settings', {
+      onTranslationFailure: 'hold',
+      userLanguage: 'auto',
+      rules: [],
+    })
+    assert.equal(saved.status, 200)
+    assert.equal((await saved.json()).onTranslationFailure, 'hold')
+    assert.equal((await (await app.get('/api/language-bridge/settings')).json()).onTranslationFailure, 'hold')
   } finally {
     app.cleanup()
   }
