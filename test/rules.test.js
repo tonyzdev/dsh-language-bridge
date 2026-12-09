@@ -2,8 +2,8 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
   DEFAULT_RULES, canonicalLanguage, compileRules, effectiveUserLanguage, fromUiLocale, modelLanguage,
-  normalizeFailureMode, normalizeMode, normalizeTranslationModel, resolveSettings, sameLanguage, validateRules,
-  validateUserLanguage,
+  normalizeFailureMode, normalizeMode, normalizeTranslationModel, normalizeWorkingLanguagePrompt, resolveSettings,
+  sameLanguage, validateRules, validateUserLanguage,
   workingLanguageRule,
 } from '../rules.js'
 import { translationCacheKey, translationPrompt } from '../translate.js'
@@ -133,6 +133,16 @@ test('failure mode defaults to sending the original and layers over the patch', 
   assert.equal(resolveSettings({ onTranslationFailure: 'hold' }).onTranslationFailure, 'hold')
   assert.equal(resolveSettings({ onTranslationFailure: 'hold' }, { onTranslationFailure: 'fallback' }).onTranslationFailure, 'fallback')
   assert.equal(resolveSettings({ onTranslationFailure: 'nonsense' }).onTranslationFailure, 'fallback')
+})
+
+test('the working-language prompt is off by default and layers over the patch', () => {
+  assert.equal(normalizeWorkingLanguagePrompt(true), true)
+  assert.equal(normalizeWorkingLanguagePrompt(false), false)
+  for (const bad of ['true', 1, 0, null, undefined]) assert.equal(normalizeWorkingLanguagePrompt(bad), undefined)
+  assert.equal(resolveSettings().workingLanguagePrompt, false)
+  assert.equal(resolveSettings({ workingLanguagePrompt: true }).workingLanguagePrompt, true)
+  assert.equal(resolveSettings({ workingLanguagePrompt: true }, { workingLanguagePrompt: false }).workingLanguagePrompt, false)
+  assert.equal(resolveSettings({ workingLanguagePrompt: 'yes' }).workingLanguagePrompt, false)
 })
 
 test('the selected-model prompt treats text as data and keeps placeholders', () => {

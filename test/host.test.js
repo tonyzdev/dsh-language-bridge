@@ -15,10 +15,12 @@ function host({
   failures = 0,
   retryDelays,
   onTranslationFailure,
+  workingLanguagePrompt,
 } = {}) {
   const routes = new Map()
   const registrations = []
   const handlers = new Map()
+  const sections = []
   const calls = []
   const followups = []
   const registry = new Map([['session-1', {
@@ -34,7 +36,7 @@ function host({
     get(name) {
       return name === 'agents' ? { get: (id) => registry.get(id) } : undefined
     },
-    systemPrompt: { section() {} },
+    systemPrompt: { section(options) { sections.push(options) } },
     translator: {
       maxTextChars: 4000,
       availableProviders: async () => [],
@@ -83,10 +85,12 @@ function host({
     mode,
     ...(retryDelays === undefined ? {} : { retryDelays }),
     ...(onTranslationFailure === undefined ? {} : { onTranslationFailure }),
+    ...(workingLanguagePrompt === undefined ? {} : { workingLanguagePrompt }),
   })
   return {
     calls,
     followups,
+    sections,
     dir,
     registrations,
     request: (path, body) => routes.get(path)(new Request(`http://local${path}`, {
@@ -418,6 +422,68 @@ test('saves the failure mode and rejects unknown values', async () => {
     assert.equal(saved.status, 200)
     assert.equal((await saved.json()).onTranslationFailure, 'hold')
     assert.equal((await (await app.get('/api/language-bridge/settings')).json()).onTranslationFailure, 'hold')
+  } finally {
+    app.cleanup()
+  }
+})
+
+test('the working-language prompt is off by default and follows the setting', async () => {
+  const app = host()
+  try {
+    const section = app.sections.find((entry) => entry.name === 'language-bridge:working-language')
+    const promptFor = (model = 'claude') => section.text({ modelSelection: { model }, agent: { id: 'session-1' } })
+    assert.equal(promptFor(), '')
+
+    const saved = await app.request('/api/language-bridge/settings', {
+      workingLanguagePrompt: true,
+      userLanguage: 'auto',
+      rules: [{ match: 'claude', language: 'en' }],
+    })
+    assert.equal(saved.status, 200)
+    assert.equal((await saved.json()).workingLanguagePrompt, true)
+    assert.match(promptFor(), /Working language: reason and reply in English \(en\)/)
+    assert.equal(promptFor('qwen-max'), '')
+  } finally {
+    app.cleanup()
+  }
+})
+
+test('manual mode forces the reply language only while the input switch is on', async () => {
+  const app = host({ mode: 'manual', workingLanguagePrompt: true })
+  try {
+    const section = app.sections.find((entry) => entry.name === 'language-bridge:working-language')
+    const promptFor = () => section.text({ modelSelection: { model: 'claude' }, agent: { id: 'session-1' } })
+    assert.equal(promptFor(), '')
+    await app.request('/api/language-bridge/input-intent', { sessionId: 'session-1', translate: true })
+    assert.match(promptFor(), /Working language/)
+    await app.request('/api/language-bridge/input-intent', { sessionId: 'session-1', translate: false })
+    assert.equal(promptFor(), '')
+  } finally {
+    app.cleanup()
+  }
+})
+
+test('saves the working-language prompt flag and rejects non-booleans', async () => {
+  const app = host()
+  try {
+    const initial = await (await app.get('/api/language-bridge/settings')).json()
+    assert.equal(initial.workingLanguagePrompt, false)
+
+    const invalid = await app.request('/api/language-bridge/settings', {
+      workingLanguagePrompt: 'yes',
+      userLanguage: 'auto',
+      rules: [],
+    })
+    assert.equal(invalid.status, 422)
+    assert.deepEqual((await invalid.json()).errors, [{ index: -1, field: 'workingLanguagePrompt', code: 'invalid-prompt-mode' }])
+
+    const saved = await app.request('/api/language-bridge/settings', {
+      workingLanguagePrompt: true,
+      userLanguage: 'auto',
+      rules: [],
+    })
+    assert.equal(saved.status, 200)
+    assert.equal((await saved.json()).workingLanguagePrompt, true)
   } finally {
     app.cleanup()
   }

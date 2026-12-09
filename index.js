@@ -25,8 +25,8 @@ import { needsTranslation } from './detect.js'
 import { translateProtected } from './protect.js'
 import {
   compileRules, effectiveUserLanguage, fromUiLocale, modelLanguage, normalizeFailureMode, normalizeMode,
-  normalizeTranslationModel, resolveSettings, sameLanguage, validateRules, validateUserLanguage,
-  workingLanguageRule,
+  normalizeTranslationModel, normalizeWorkingLanguagePrompt, resolveSettings, sameLanguage, validateRules,
+  validateUserLanguage, workingLanguageRule,
 } from './rules.js'
 import { translationCacheKey, translationPrompt } from './translate.js'
 
@@ -221,9 +221,16 @@ export function apply(ctx, config = {}) {
     order: PROMPT_ORDER,
     interpolate: false,
     text: (context) => {
+      // Off by default: a model already answers in the language it was asked in, and
+      // this rule overrides that even on steps whose input was never translated.
+      if (!settings.workingLanguagePrompt) return ''
       const model = context.modelSelection?.model ?? (context.agent === undefined ? undefined : routeOfAgent(context.agent)?.model)
       const language = bridgeLanguage(model)
-      return language === undefined ? '' : workingLanguageRule(language)
+      if (language === undefined) return ''
+      // A manual-mode session whose composer switch is off is not bridged at all, so
+      // it must not have its reply language forced either.
+      if (settings.mode === 'manual' && context.agent !== undefined && !inputIntentOf(context.agent.id)) return ''
+      return workingLanguageRule(language)
     },
   })
 
@@ -479,6 +486,7 @@ export function apply(ctx, config = {}) {
   const settingsView = () => ({
     mode: settings.mode,
     onTranslationFailure: settings.onTranslationFailure,
+    workingLanguagePrompt: settings.workingLanguagePrompt,
     rules: settings.rules,
     userLanguage: settings.userLanguage,
     resolvedUserLanguage: userLanguage() ?? null,
@@ -550,6 +558,11 @@ export function apply(ctx, config = {}) {
         const failure = normalizeFailureMode(body.onTranslationFailure)
         if (failure === undefined) errors.push({ index: -1, field: 'onTranslationFailure', code: 'invalid-failure-mode' })
         else patch.onTranslationFailure = failure
+      }
+      if (Object.prototype.hasOwnProperty.call(body ?? {}, 'workingLanguagePrompt')) {
+        const prompt = normalizeWorkingLanguagePrompt(body.workingLanguagePrompt)
+        if (prompt === undefined) errors.push({ index: -1, field: 'workingLanguagePrompt', code: 'invalid-prompt-mode' })
+        else patch.workingLanguagePrompt = prompt
       }
       if (Object.prototype.hasOwnProperty.call(body ?? {}, 'translationModel')) {
         const selected = normalizeTranslationModel(body.translationModel)

@@ -34,7 +34,7 @@ A community plugin for [DeepSeek Harness](https://github.com/deepseek-ai/deepsee
 - 🌐 **Your language** — any BCP 47 code (`es`, `ja`, `zh-CN`…), or `auto` to follow the interface language.
 - ➡️ **Input translation** — translates what you wrote into the working language before sending. Code blocks, inline code, links and `@paths` are kept as is.
 - ⬅️ **Reply translation** — after each turn the reply is swapped for its translation, with "View original / View translation" toggling in place. Thinking content is not translated.
-- 📌 **Stay in the working language** — adds a rule to the system prompt of bridged models asking them to think and answer in the working language even when tool output arrives in another language.
+- 📌 **Optional working-language rule** — off by default, because a model already answers in the language it was asked in. When enabled, bridged models get a system-prompt rule asking them to think and answer in the working language even when tool output arrives in another language; a manual-mode session whose input switch is off never gets it.
 - ⚠️ **Failures are visible, and can be held** — every input translation is retried first, with increasing waits. By default a failure still sends the original text so the turn is not lost, and a warning appears under the message. The settings page can instead choose **do not send**: the Host keeps the message and a banner above the composer offers Retry, Send the original anyway, and Put back in the composer.
 - 🆓 **Same language, zero cost** — when your language and the model's working language are the same (e.g. `en-GB` and `en`), nothing is translated, no system prompt is added and nothing is charged.
 
@@ -99,6 +99,7 @@ Open Plugins → Language Bridge. Changes take effect from the next step after s
 | --- | --- |
 | **Translation mode** | `Automatic` translates input and replies. `Manual` uses the “Translate input” switch at the left of the composer for input; replies are not translated automatically and use their Translate button. |
 | **When input translation fails** | `Send the original text` keeps the old behavior: the message is sent untranslated and warned under the bubble. `Do not send` rejects the step, keeps the message on the Host, and shows a banner above the composer with Retry, Send the original anyway, and Put back in the composer. |
+| **Reply language** | Off by default: the model answers in the language of your input, translated or not. When on, bridged models get a system-prompt rule to think and answer in their working language, even when another language arrives in tool output or files; in manual mode it applies only while “Translate input” is on. |
 | **Your language** | With `auto`, the browser reports the interface language to the Host, which stores it; an interface language of `zh` is treated as `zh-CN`. |
 | **Model rules** | Rules can be added, removed and moved up or down. Regexes and language codes are validated live in the form; you cannot save while there are errors. |
 | **Translation model** | `Automatic: DeepSeek Flash` uses a DeepSeek API key or account. You can also pick any text model configured in the Host; input and replies are then translated by that model. |
@@ -126,7 +127,7 @@ The GPT rule has boundaries: it matches `gpt-5`, `openai/gpt-4o`, `chatgpt-4o` a
 ```mermaid
 flowchart LR
     A([Your input]) -- Language detection --> B[DeepSeek Flash / selected<br/>translation]
-    B --> C[["Model<br/>working language + system-prompt rule"]]
+    B --> C[["Model<br/>working language / optional rule"]]
     C -- Language detection --> D[DeepSeek Flash / selected<br/>translation]
     D --> E([Reply you see])
     classDef tr fill:#4d6bfe,stroke:#4d6bfe,color:#fff
@@ -208,7 +209,7 @@ The tests cover rule ordering and matching, language detection (Latin↔Latin; C
 ## Known limitations
 
 > [!CAUTION]
-> **The system-prompt rule raises the odds; it cannot force anything.** Models have been seen ignoring it in testing: when translation failed and Claude received Japanese directly, it answered in Japanese; when the rule was added mid-session, Gemini Flash Lite with existing Spanish history kept answering in Spanish. A reply that is already in your language is not translated again.
+> **The optional system-prompt rule raises the odds; it cannot force anything.** Models have been seen ignoring it in testing: when translation failed and Claude received Japanese directly, it answered in Japanese; when the rule was added mid-session, Gemini Flash Lite with existing Spanish history kept answering in Spanish. A reply that is already in your language is not translated again.
 
 - How much thinking content you can see depends on the model route and may be only a summary; when it is not visible, there is no way to confirm which language the model thinks in.
 - Only code blocks, inline code, links and `@paths` are protected. Commands and quoted text without backticks get translated too, e.g. the string inside `printf "..."`. Put anything you do not want translated in backticks. A stretch of Chinese inside an English sentence is also translated.

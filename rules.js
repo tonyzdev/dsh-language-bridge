@@ -90,6 +90,15 @@ export function normalizeFailureMode(input) {
   return input === 'fallback' || input === 'hold' ? input : undefined
 }
 
+/**
+ * Whether bridged models are asked to work in their rule language. Off by
+ * default: models already answer in the language of the input, and the rule
+ * forces the working language even when nothing was translated.
+ */
+export function normalizeWorkingLanguagePrompt(input) {
+  return typeof input === 'boolean' ? input : undefined
+}
+
 /** `auto` or a canonical tag; undefined when invalid. */
 export function validateUserLanguage(input) {
   if (typeof input === 'string' && input.trim().toLowerCase() === 'auto') return 'auto'
@@ -150,12 +159,16 @@ export function resolveSettings(config = {}, saved = {}) {
   const onTranslationFailure = normalizeFailureMode(saved.onTranslationFailure)
     ?? normalizeFailureMode(config.onTranslationFailure)
     ?? 'fallback'
+  const workingLanguagePrompt = normalizeWorkingLanguagePrompt(saved.workingLanguagePrompt)
+    ?? normalizeWorkingLanguagePrompt(config.workingLanguagePrompt)
+    ?? false
   return {
     rules,
     userLanguage,
     mode,
     translationModel,
     onTranslationFailure,
+    workingLanguagePrompt,
     uiLocale: typeof saved.uiLocale === 'string' ? saved.uiLocale : undefined,
     issues,
   }

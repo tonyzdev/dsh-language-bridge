@@ -41,6 +41,8 @@ window.__ModuleLoader__.load({
       'settings.failureFallback': '发送原文（模型可能用你的语言回答）',
       'settings.failureHold': '不发送，在输入框上方等待重试',
       'settings.failureHint': '翻译会先自动重试，等待时间逐次递增。选择“不发送”后，原文会留在 Host 内，直到你点重试、仍然发送原文或放回输入框。',
+      'settings.workingPrompt': '要求模型用工作语言回答',
+      'settings.workingPromptHint': '默认关闭：模型按你输入的语言回答，输入被翻译时也一样。打开后，桥接的模型会在系统提示里被要求用工作语言思考和回答；手动模式下只在“翻译输入”开关打开时生效。',
       'settings.userLanguage': '你的语言',
       'settings.userLanguageHint': 'BCP 47 代码（如 es、ja、zh-CN），或 auto 跟随界面语言',
       'settings.translationModel': '翻译模型',
@@ -111,6 +113,8 @@ window.__ModuleLoader__.load({
       'settings.failureFallback': 'Send the original text (the model may reply in your language)',
       'settings.failureHold': 'Do not send; wait for a retry above the composer',
       'settings.failureHint': 'Translation is retried automatically with increasing waits. With “Do not send”, the original text stays on the Host until you retry, send it anyway, or put it back in the composer.',
+      'settings.workingPrompt': 'Ask the model to answer in the working language',
+      'settings.workingPromptHint': 'Off by default: the model answers in the language of your input, translated or not. When on, bridged models get a system-prompt rule to think and answer in their working language; in manual mode it applies only while “Translate input” is on.',
       'settings.userLanguage': 'Your language',
       'settings.userLanguageHint': 'A BCP 47 code (es, ja, zh-CN), or auto to follow the UI language',
       'settings.translationModel': 'Translation model',
@@ -627,6 +631,7 @@ window.__ModuleLoader__.load({
     const draftOf = (value) => ({
       mode: value.mode ?? 'auto',
       onTranslationFailure: value.onTranslationFailure ?? 'fallback',
+      workingLanguagePrompt: value.workingLanguagePrompt === true,
       userLanguage: value.userLanguage,
       translationModel: value.translationModel ?? null,
       rules: value.rules.map((rule) => ({ ...rule, id: nextRowId() })),
@@ -773,6 +778,7 @@ window.__ModuleLoader__.load({
       const accepted = JSON.stringify({
         mode: settings.mode ?? 'auto',
         onTranslationFailure: settings.onTranslationFailure ?? 'fallback',
+        workingLanguagePrompt: settings.workingLanguagePrompt === true,
         userLanguage: settings.userLanguage,
         translationModel: settings.translationModel ?? null,
         rules: settings.rules,
@@ -780,6 +786,7 @@ window.__ModuleLoader__.load({
       const current = () => JSON.stringify({
         mode: draft.mode,
         onTranslationFailure: draft.onTranslationFailure,
+        workingLanguagePrompt: draft.workingLanguagePrompt === true,
         userLanguage: draft.userLanguage,
         translationModel: draft.translationModel ?? null,
         rules: draft.rules.map(({ match, language }) => ({ match, language })),
@@ -809,6 +816,7 @@ window.__ModuleLoader__.load({
         const body = {
           mode: draft.mode,
           onTranslationFailure: draft.onTranslationFailure,
+          workingLanguagePrompt: draft.workingLanguagePrompt === true,
           userLanguage: draft.userLanguage.trim(),
           translationModel: draft.translationModel ?? null,
           rules: draft.rules.map(({ match, language }) => ({ match: match.trim(), language: language.trim() })),
@@ -872,6 +880,19 @@ window.__ModuleLoader__.load({
           h('option', { value: 'fallback' }, t('settings.failureFallback')),
           h('option', { value: 'hold' }, t('settings.failureHold'))),
           h('p', { style: hintStyle }, t('settings.failureHint'))),
+        h('section', null,
+          h('label', { style: { display: 'flex', gap: 6, alignItems: 'center', fontSize: 13 } },
+            h('input', {
+              type: 'checkbox',
+              'data-language-bridge-field': 'workingLanguagePrompt',
+              checked: draft.workingLanguagePrompt === true,
+              onChange: (event) => {
+                setStatus(null);
+                setDraft({ ...draft, workingLanguagePrompt: event.target.checked });
+              },
+            }),
+            h('span', null, t('settings.workingPrompt'))),
+          h('p', { style: hintStyle }, t('settings.workingPromptHint'))),
         h('section', null,
           h('h4', { style: { margin: '0 0 6px', fontSize: 13 } }, t('settings.userLanguage')),
           h('input', {

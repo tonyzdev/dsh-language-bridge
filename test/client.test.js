@@ -26,7 +26,7 @@ test('the client half registers its settings page, composer switch and hold bann
   globalThis.fetch = async (input) => {
     const path = String(input)
     const value = path.endsWith('/settings')
-      ? { rules: [], userLanguage: 'auto', resolvedUserLanguage: 'en', translationModel: null, mode: 'auto', onTranslationFailure: 'fallback' }
+      ? { rules: [], userLanguage: 'auto', resolvedUserLanguage: 'en', translationModel: null, mode: 'auto', onTranslationFailure: 'fallback', workingLanguagePrompt: false }
       : { models: [] }
     return { ok: true, json: async () => value }
   }
@@ -80,7 +80,8 @@ test('the client half registers its settings page, composer switch and hold bann
       for (const key of ['holdFailed', 'holdRetry', 'holdRetrying', 'holdRetryFailed', 'holdSendOriginal', 'holdEdit']) {
         assert.equal(typeof messages[key], 'string', `${locale} ${key}`)
       }
-      for (const key of ['settings.failure', 'settings.failureFallback', 'settings.failureHold', 'settings.failureHint']) {
+      for (const key of ['settings.failure', 'settings.failureFallback', 'settings.failureHold', 'settings.failureHint',
+        'settings.workingPrompt', 'settings.workingPromptHint']) {
         assert.equal(typeof messages[key], 'string', `${locale} ${key}`)
       }
     }
