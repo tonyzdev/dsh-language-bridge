@@ -76,10 +76,46 @@ export function validateRules(input) {
   return { rules, errors }
 }
 
+/** Translation mode; anything invalid falls back to automatic on read, and is rejected on save. */
+export function normalizeMode(input) {
+  return input === 'auto' || input === 'manual' ? input : undefined
+}
+
+/**
+ * What a failed prompt translation does: `fallback` sends the original text,
+ * `hold` keeps it for an explicit retry. Invalid values are rejected on save
+ * and ignored on read.
+ */
+export function normalizeFailureMode(input) {
+  return input === 'fallback' || input === 'hold' ? input : undefined
+}
+
+/**
+ * Whether bridged models are asked to work in their rule language. Off by
+ * default: models already answer in the language of the input, and the rule
+ * forces the working language even when nothing was translated.
+ */
+export function normalizeWorkingLanguagePrompt(input) {
+  return typeof input === 'boolean' ? input : undefined
+}
+
 /** `auto` or a canonical tag; undefined when invalid. */
 export function validateUserLanguage(input) {
   if (typeof input === 'string' && input.trim().toLowerCase() === 'auto') return 'auto'
   return canonicalLanguage(input)
+}
+
+/**
+ * Shape of a saved translation route. `null`/undefined means the automatic
+ * DeepSeek Flash route. Existence of the route is checked by the Host against
+ * the live model catalog, not here.
+ */
+export function normalizeTranslationModel(input) {
+  if (input === null || input === undefined) return undefined
+  if (typeof input !== 'object') return undefined
+  const provider = typeof input.provider === 'string' ? input.provider.trim() : ''
+  const model = typeof input.model === 'string' ? input.model.trim() : ''
+  return provider === '' || model === '' ? undefined : { provider, model }
 }
 
 export function compileRules(rules) {
@@ -113,7 +149,29 @@ export function resolveSettings(config = {}, saved = {}) {
     : config.rules !== undefined ? pick(config.rules)
       : DEFAULT_RULES.map((rule) => ({ ...rule }))
   const userLanguage = validateUserLanguage(saved.userLanguage) ?? validateUserLanguage(config.userLanguage) ?? 'auto'
-  return { rules, userLanguage, uiLocale: typeof saved.uiLocale === 'string' ? saved.uiLocale : undefined, issues }
+  // A saved `null` is an explicit return to automatic DeepSeek Flash and must
+  // override a model seeded in the patch file.
+  const translationModel = saved.translationModel !== undefined
+    ? normalizeTranslationModel(saved.translationModel)
+    : normalizeTranslationModel(config.translationModel)
+  const mode = normalizeMode(saved.mode) ?? normalizeMode(config.mode) ?? 'auto'
+  // The default stays backward compatible; the GUI switch opts into holding.
+  const onTranslationFailure = normalizeFailureMode(saved.onTranslationFailure)
+    ?? normalizeFailureMode(config.onTranslationFailure)
+    ?? 'fallback'
+  const workingLanguagePrompt = normalizeWorkingLanguagePrompt(saved.workingLanguagePrompt)
+    ?? normalizeWorkingLanguagePrompt(config.workingLanguagePrompt)
+    ?? false
+  return {
+    rules,
+    userLanguage,
+    mode,
+    translationModel,
+    onTranslationFailure,
+    workingLanguagePrompt,
+    uiLocale: typeof saved.uiLocale === 'string' ? saved.uiLocale : undefined,
+    issues,
+  }
 }
 
 /** Short rule for the system prompt. It makes the language likely, it cannot enforce it. */

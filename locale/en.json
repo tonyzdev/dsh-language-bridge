@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Language Bridge",
-    "description": "Set a working language per model. DeepSeek translates your prompts into that language and shows replies in yours."
+    "description": "Set a working language per model, with automatic or manual translation by DeepSeek Flash or a model you choose."
   }
 }

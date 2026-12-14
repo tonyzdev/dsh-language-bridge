@@ -1,7 +1,7 @@
 {
   "name": "dsh-language-bridge",
-  "version": "2.0.0",
-  "description": "Per-model working languages for DeepSeek Harness: DeepSeek translates prompts into the model's language and replies into yours.",
+  "version": "2.5.0",
+  "description": "Per-model working languages for DeepSeek Harness: automatic or manual translation by DeepSeek Flash or a model you select.",
   "license": "MIT",
   "keywords": [
     "deepseek-harness",
@@ -36,13 +36,14 @@
     "detect.js",
     "protect.js",
     "rules.js",
+    "translate.js",
     "client.js",
     "cordis.patch.yml",
     "locale/*.json",
     "icon.svg"
   ],
   "engines": {
-    "dsh": ">=0.2.0-rc.1 <0.3.0-0"
+    "dsh": ">=0.2.0-rc.1 <0.4.0-0"
   },
   "publishConfig": {
     "access": "public"

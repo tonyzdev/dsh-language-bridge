@@ -30,6 +30,14 @@ function fakeReact() {
 function userBubble(source) {
   const registered = {}
   const noop = () => () => {}
+  const shipped = (props) => {
+    const text = props.node.data.content
+      .filter((block) => block.type === 'text')
+      .map((block) => block.text)
+      .join('')
+    props.renderFactorySlot('conversation.chat.user.content', { content: { text } })
+    return null
+  }
   const ctx = {
     effect: (fn) => fn(),
     on: noop,
@@ -40,20 +48,29 @@ function userBubble(source) {
         registered[options.key ?? options.id] = component
         return noop
       },
-      entries: () => [],
+      entries: () => [
+        { options: { key: 'user', priority: 0 }, component: shipped },
+        { options: { key: 'steering', priority: 0 }, component: shipped },
+      ],
     },
   }
   const plugin = loadClient().factory((name) => (name === 'react' ? fakeReact() : undefined))
   plugin.apply(ctx)
   const seen = []
   const tree = registered.user({
-    node: { data: { content: [{ type: 'text', text: 'sent text' }], source } },
+    node: { kind: 'user', data: { content: [{ type: 'text', text: 'sent text' }], source } },
     renderFactorySlot: (_name, props) => {
       seen.push(props.content.text)
       return null
     },
     t: (key) => key,
   })
+  const invokeShipped = (node) => {
+    if (node === null || typeof node !== 'object') return
+    if (node.type === shipped) node.type(node.props)
+    for (const child of node.children ?? []) invokeShipped(child)
+  }
+  invokeShipped(tree)
   return { shown: seen[0], tree }
 }
 

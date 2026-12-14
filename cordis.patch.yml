@@ -9,9 +9,21 @@
         provider: auto
         translateInput: true
         translateOutput: true
-        # Rules and the user's language are edited on the plugin's page in the GUI. They can
-        # also be seeded here; settings saved in the GUI take precedence.
+        # Rules, the user's language, the translation model, the failure mode and the reply
+        # language are edited on the plugin's page in the GUI. They can also be seeded here;
+        # settings saved in the GUI take precedence. translationModel is a provider/model pair
+        # from the model list, or null/omitted for automatic DeepSeek Flash. mode is 'auto'
+        # (default) or 'manual' (input uses the composer switch, replies translate on demand).
+        # onTranslationFailure is 'fallback' (default: send the original text and warn) or
+        # 'hold' (refuse the step and wait for a retry above the composer).
+        # workingLanguagePrompt asks bridged models to answer in the working language; it is
+        # off by default so the model answers in the language it was asked in.
         # userLanguage: auto
+        # mode: manual
+        # onTranslationFailure: hold
+        # workingLanguagePrompt: true
+        # retryDelays: [500, 1500, 4000]
+        # translationModel: { provider: your-provider, model: your-model }
         # rules:
         #   - { match: 'claude', language: en }
         #   - { match: 'qwen', language: zh-CN }
