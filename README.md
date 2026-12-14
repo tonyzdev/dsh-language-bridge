@@ -46,7 +46,7 @@
 
 ## 安装
 
-**需要**：DeepSeek Harness（已在 macOS 版 0.2.1-rc.5 上测试）。默认翻译路由需要配置 DeepSeek API key 或登录 DeepSeek 账号；也可以在设置里改选任意已配置的文本模型，此时不再需要 DeepSeek 凭据。
+**需要**：DeepSeek Harness（已在 Linux 上测试 0.2.1-rc.5 和 0.3.0-rc.1）。默认翻译路由需要配置 DeepSeek API key 或登录 DeepSeek 账号；也可以在设置里改选任意已配置的文本模型，此时不再需要 DeepSeek 凭据。
 
 **最快**：把下面这句话发给 DSH 里的任意会话，让它自己安装：
 

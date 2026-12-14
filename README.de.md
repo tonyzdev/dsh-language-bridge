@@ -44,7 +44,7 @@ Community-Plugin für [DeepSeek Harness](https://github.com/deepseek-ai/deepseek
 
 ## Installation
 
-**Voraussetzungen:** DeepSeek Harness (getestet mit 0.2.1-rc.5 unter macOS) mit eingerichtetem DeepSeek-API-Key oder angemeldetem DeepSeek-Konto; die Übersetzung übernimmt DeepSeek Flash.
+**Voraussetzungen:** DeepSeek Harness (getestet mit 0.2.1-rc.5 und 0.3.0-rc.1 unter Linux) mit eingerichtetem DeepSeek-API-Key oder angemeldetem DeepSeek-Konto; die Übersetzung übernimmt DeepSeek Flash.
 
 **Am schnellsten:** Füge das in einen beliebigen DSH-Chat ein und lass den Agenten die Installation erledigen:
 

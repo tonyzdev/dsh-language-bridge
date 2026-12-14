@@ -44,7 +44,7 @@
 
 ## インストール
 
-**動作要件**：DeepSeek Harness（macOS 版 0.2.1-rc.5 で動作確認済み）と、そこに設定した DeepSeek API キーまたはログイン済みの DeepSeek アカウント。翻訳は DeepSeek Flash が行います。
+**動作要件**：DeepSeek Harness（Linux 版 0.2.1-rc.5 および 0.3.0-rc.1 で動作確認済み）と、そこに設定した DeepSeek API キーまたはログイン済みの DeepSeek アカウント。翻訳は DeepSeek Flash が行います。
 
 **いちばん簡単な方法**：次の文を DSH の任意のチャットに貼り付けると、エージェントがインストールします：
 

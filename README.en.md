@@ -46,7 +46,7 @@ A community plugin for [DeepSeek Harness](https://github.com/deepseek-ai/deepsee
 
 ## Installation
 
-**Requirements:** DeepSeek Harness (tested with 0.2.1-rc.5 on macOS). The automatic route needs a DeepSeek API key or a signed-in DeepSeek account; you can also select any configured text model on the settings page, which needs no DeepSeek credentials.
+**Requirements:** DeepSeek Harness (tested with 0.2.1-rc.5 and 0.3.0-rc.1 on Linux). The automatic route needs a DeepSeek API key or a signed-in DeepSeek account; you can also select any configured text model on the settings page, which needs no DeepSeek credentials.
 
 **Quickest:** paste this into any DSH chat and let the agent install it:
 
